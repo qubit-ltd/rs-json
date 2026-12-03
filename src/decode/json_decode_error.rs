@@ -252,6 +252,30 @@ where
         }
     }
 
+    /// Adapts a captured Serde error for an already-admitted JSON document.
+    ///
+    /// This constructor records the original input length and preserves the
+    /// Serde location and diagnostic policy without parsing the JSON again.
+    /// The normalized input length is unavailable for this adaptation.
+    ///
+    /// # Parameters
+    ///
+    /// * `source` - Serde error produced while deserializing the admitted
+    ///   document.
+    /// * `raw_input_bytes` - Length of the original input in bytes.
+    /// * `diagnostic_policy` - Whether to retain the original Serde error.
+    ///
+    /// # Returns
+    ///
+    /// A deserialization failure with the Serde error's line and column.
+    pub fn from_deserialization_error(
+        source: JsonError,
+        raw_input_bytes: usize,
+        diagnostic_policy: DiagnosticPolicy,
+    ) -> Self {
+        Self::deserialize(source, raw_input_bytes, None, diagnostic_policy)
+    }
+
     /// Creates a target-deserialization failure and conditionally retains its
     /// input-derived source.
     ///

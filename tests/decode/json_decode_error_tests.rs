@@ -13,6 +13,7 @@ use qubit_budget::json::JsonDecodeLimits;
 use qubit_budget::json::JsonDecodeSession;
 use qubit_budget::json::JsonResource;
 use qubit_json::decode::DiagnosticPolicy;
+use qubit_json::decode::JsonDecodeError;
 use qubit_json::decode::JsonDecodeErrorKind;
 use qubit_json::decode::JsonDecodeStage;
 use qubit_json::decode::JsonDecoder;
@@ -213,4 +214,42 @@ fn test_validate_accounts_document() {
     let _ = decoder
         .validate_utf8(b"[")
         .expect_err("malformed JSON must be rejected");
+}
+
+/// Verifies callers can adapt a captured Serde error without rescanning input.
+#[test]
+fn test_from_deserialization_error_preserves_diagnostics() {
+    const RAW_INPUT_BYTES: usize = 24;
+    let source = serde_json::from_str::<u8>("\"private-value\"").unwrap_err();
+    let expected_line = source.line();
+    let expected_column = source.column();
+    let error: JsonDecodeError = JsonDecodeError::from_deserialization_error(
+        source,
+        RAW_INPUT_BYTES,
+        DiagnosticPolicy::Detailed,
+    );
+
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(error.raw_input_bytes(), RAW_INPUT_BYTES);
+    assert_eq!(error.diagnostic_policy(), DiagnosticPolicy::Detailed);
+    assert_eq!(error.line(), Some(expected_line));
+    assert_eq!(error.column(), Some(expected_column));
+    assert!(std::error::Error::source(&error).is_some());
+}
+
+/// Verifies redacted adaptation retains coordinates without retaining Serde.
+#[test]
+fn test_from_deserialization_error_redacts_source() {
+    const RAW_INPUT_BYTES: usize = 24;
+    let source = serde_json::from_str::<u8>("\"private-value\"").unwrap_err();
+    let error: JsonDecodeError = JsonDecodeError::from_deserialization_error(
+        source,
+        RAW_INPUT_BYTES,
+        DiagnosticPolicy::Redacted,
+    );
+
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(error.raw_input_bytes(), RAW_INPUT_BYTES);
+    assert_eq!(error.diagnostic_policy(), DiagnosticPolicy::Redacted);
+    assert!(std::error::Error::source(&error).is_none());
 }
