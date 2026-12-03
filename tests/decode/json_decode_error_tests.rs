@@ -223,11 +223,8 @@ fn test_from_deserialization_error_preserves_diagnostics() {
     let source = serde_json::from_str::<u8>("\"private-value\"").unwrap_err();
     let expected_line = source.line();
     let expected_column = source.column();
-    let error: JsonDecodeError = JsonDecodeError::from_deserialization_error(
-        source,
-        RAW_INPUT_BYTES,
-        DiagnosticPolicy::Detailed,
-    );
+    let error: JsonDecodeError =
+        JsonDecodeError::from_deserialization_error(source, RAW_INPUT_BYTES, DiagnosticPolicy::Detailed);
 
     assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
     assert_eq!(error.raw_input_bytes(), RAW_INPUT_BYTES);
@@ -242,11 +239,8 @@ fn test_from_deserialization_error_preserves_diagnostics() {
 fn test_from_deserialization_error_redacts_source() {
     const RAW_INPUT_BYTES: usize = 24;
     let source = serde_json::from_str::<u8>("\"private-value\"").unwrap_err();
-    let error: JsonDecodeError = JsonDecodeError::from_deserialization_error(
-        source,
-        RAW_INPUT_BYTES,
-        DiagnosticPolicy::Redacted,
-    );
+    let error: JsonDecodeError =
+        JsonDecodeError::from_deserialization_error(source, RAW_INPUT_BYTES, DiagnosticPolicy::Redacted);
 
     assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
     assert_eq!(error.raw_input_bytes(), RAW_INPUT_BYTES);
