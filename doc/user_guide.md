@@ -83,8 +83,9 @@ consumer-local feature:
 The serde_json compatibility matrix also tests this root crate, not a downstream
 fixture: it runs eight combinations of `jcs`, `serde_json/arbitrary_precision`,
 and `serde_json/preserve_order` against baseline `1.0.135` and the latest
-resolvable version. The baseline follows the API boundary: `Map::into_values()`
-was added in serde_json 1.0.135. The manifest requires serde_json 1.0.135 or a
+resolvable version. The minimum baseline is 1.0.135, which provides the
+required `float_roundtrip`, `raw_value`, and `unbounded_depth` features. The
+manifest requires serde_json 1.0.135 or a
 compatible later 1.x release. If an existing lockfile needs updating, run
 `cargo update -p serde_json` before locked checks. An explicit incompatible
 version constraint must first be relaxed. The minimum does not require
@@ -974,10 +975,52 @@ are accounted separately and remain charged after a later failure.
 
 The optional `max_containers` counts simultaneously open arrays and objects,
 including a container root; it is independent of root-inclusive structural
-`max_depth`. If the cap is crossed, scanning continues so later syntax or budget
-errors can win. When the cap is the returned failure, the coarse kind is
+`max_depth`, which is checked during lexical admission; the container cap is
+checked after the complete scan. Syntax, number, or admission-budget errors
+found by the scan take precedence over the cap.
+When the cap is the returned failure, the coarse kind is
 `Deserialize` and `materialization_error_reason()` reports
 `ContainerLimit { limit }`.
+
+The protected-value entry points `decode_value_str`, `decode_value_utf8`, and
+`decode_value_input` reject duplicate keys. The separate
+`decode_unique_str`, `decode_unique_utf8`, and `decode_unique_seed_utf8`
+methods also require unique keys, but construct an owned target through an
+intermediate tree so native number events survive `arbitrary_precision`
+feature unification. Only the two explicit `decode_value_last_wins_utf8*`
+methods overwrite earlier values.
+
+This executable example shows a literal serde_json private-shape key, two
+spellings of the same decoded key, source-member accounting before overwrite,
+and the location and reason for a container-cap failure:
+
+```rust
+use qubit_budget::json::{JsonDecodeLimits, JsonResource};
+use qubit_json::decode::{DiagnosticPolicy, JsonDecodeErrorKind, JsonDecoder, JsonMaterializationErrorReason};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let input = r#"{"$serde_json::private::Number":"literal","x":1,"\u0078":2}"#;
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_map_entries(3)
+        .max_nodes(4)
+        .build();
+    let mut decoder = JsonDecoder::with_limits(limits);
+    let value = decoder.decode_value_last_wins_utf8(input.as_bytes())?;
+    assert_eq!(value.as_value()["$serde_json::private::Number"], "literal");
+    assert_eq!(value.as_value()["x"], 2);
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(4));
+
+    let mut limited = JsonDecoder::unlimited().with_diagnostic_policy(DiagnosticPolicy::Detailed);
+    let error = limited
+        .decode_value_last_wins_utf8_with_container_limit(b"[{}]", 1)
+        .expect_err("the nested object exceeds the simultaneous-container cap");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(error.materialization_error_reason(), Some(JsonMaterializationErrorReason::ContainerLimit { limit: 1 }));
+    assert_eq!((error.line(), error.column()), (Some(1), Some(2)));
+    assert!(error.to_string().contains("maximum simultaneously open JSON containers exceeded"));
+    Ok(())
+}
+```
 
 Use `decode_unique_str` with `DuplicateKeyRejectingJsonValue` when every
 object must have unique keys and numbers must survive `arbitrary_precision`
@@ -1289,7 +1332,7 @@ Branch on the stable category returned by `kind()`:
 | `InvalidUtf8` | A byte input was not valid UTF-8 | `utf8_valid_up_to()`, `utf8_error_len()` |
 | `InvalidJson` | Syntax or the numeric contract was invalid | `syntax_error()`, `line()`, `column()` |
 | `UnexpectedTopLevel` | An object/array-specific API received the wrong root kind | `expected_top_level()`, `actual_top_level()` |
-| `Deserialize` | An admitted document could not materialize as the requested type | `line()`, `column()`, unique-key `materialization_error_reason()`, and a detailed source when enabled |
+| `Deserialize` | An admitted document could not materialize a protected value or the requested type | `line()`, `column()`, unique-key or bounded last-wins `materialization_error_reason()`, and a detailed source when enabled |
 | `Read` | The input source failed before document decoding completed | `read_error_kind()`, `raw_input_bytes()`, and `read_error()` under detailed diagnostics |
 
 For `InvalidJson`, `line()` and `column()` use the lexical scanner's one-based
@@ -1297,8 +1340,10 @@ coordinates: columns count UTF-8 characters, and the byte-based location is
 available from `syntax_error().offset()`. LF, CRLF, and standalone CR each
 start a new line; CRLF counts as one line break. For `Deserialize`, the
 coordinates preserve `serde_json`'s one-based line and byte column, and a zero
-backend coordinate is exposed as `None`. Unique-key materialization counts
-bytes before the offending token, and only LF starts a new line. Target-seed
+backend coordinate is exposed as `None`. Duplicate-key materialization points
+to the second key's opening quote; a bounded last-wins container failure points
+to the first over-limit container's opening byte. Those materialization columns
+count bytes, with only LF starting a new line. Target-seed
 errors do not have an original source position. Normalizing decoders report
 positions in normalized text and do not map them back to the original input.
 Under `Detailed` diagnostics, a retained parser source can format coordinates
@@ -1347,7 +1392,7 @@ typed accessors expose only applicable details:
 | `Admission` | Admit decoded-value resources |
 | `Parse` | Validate JSON syntax and numeric range |
 | `TopLevelCheck` | Enforce an object or array root |
-| `Deserialize` | Materialize the requested Rust type |
+| `Deserialize` | Materialize a protected value or the requested Rust type |
 
 Redacted diagnostics retain stable classifications and source coordinates, but
 never an offending byte, token/key/value text, or a parser/Serde source.

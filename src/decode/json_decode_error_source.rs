@@ -122,16 +122,19 @@ where
         /// Observed top-level kind.
         actual: JsonRootKind,
     },
-    /// A valid admitted document could not materialize the target type.
+    /// A valid admitted document could not materialize a protected value or
+    /// deserialize the target type.
     Deserialize {
         /// Original input length observed at the decoding boundary.
         raw_input_bytes: usize,
         /// Predicted normalized target length when available; it does not
         /// prove that normalized text was produced.
         normalized_input_bytes: Option<usize>,
-        /// One-based Serde line, or zero when unavailable.
+        /// One-based line reported by the Serde backend, or zero when
+        /// unavailable.
         line: usize,
-        /// One-based Serde column, or zero when unavailable.
+        /// One-based column reported by the target Serde backend, or zero
+        /// when unavailable. Its coordinate convention is backend-specific.
         column: usize,
         /// Detailed source retained only under detailed diagnostics.
         source: Option<Arc<dyn Error + Send + Sync>>,

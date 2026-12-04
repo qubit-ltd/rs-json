@@ -180,6 +180,23 @@ be finite; underflow and decimal rounding follow the configured Rust/serde_json
 backend. When another dependency enables `serde_json/arbitrary_precision`,
 accepted long fractional or exponent values can use the backend's
 `Number` representation; this feature does not permit overflow such as `1e400`.
+The compatibility matrix checks these backend-dependent cases at the managed
+minimum and the version resolved by `Cargo.lock`, using the crate's
+`float_roundtrip` dependency feature. Without `arbitrary_precision`, fractional
+and exponent values use the backend's finite `f64` representation and may be
+rounded or underflow; with it, accepted long decimal lexemes can remain in the
+backend `Number` representation. Controlled last-wins value construction
+represents `-0` as floating-point negative zero.
+
+The backend's handling of the integer token `-0` depends on the active feature.
+With default features, serde_json 1.0.135 and the locked 1.0.154 both represent
+it as floating-point negative zero. With `arbitrary_precision`, 1.0.135 parses
+it as integer zero and loses the sign, while 1.0.154 retains `-0` as a Number
+string and preserves the sign. The crate's controlled
+last-wins value builder gives `-0` the same negative-zero `f64` representation
+at either version, so callers do not inherit that backend version difference.
+See the [1.0.135 parser](https://github.com/serde-rs/json/blob/v1.0.135/src/de.rs)
+and [1.0.154 parser](https://github.com/serde-rs/json/blob/v1.0.154/src/de.rs).
 
 Duplicate object keys are matched after JSON unescaping. The last value wins,
 while `preserve_order` retains the position of the first insertion. Every source
@@ -187,7 +204,10 @@ member still consumes value budget before replacement. Value usage commits only
 after the entire decode succeeds, while accepted raw input usage remains charged
 after failure. The optional `max_containers` cap counts simultaneously open
 arrays and objects, including a container root; it is separate from structural
-`max_depth`. A cap failure has coarse kind `Deserialize` and the structured
+`max_depth`, which is root-inclusive and checked during lexical admission. The
+container cap is checked after a complete scan, so structural-depth or other
+admission-budget failures and syntax failures take precedence. A cap failure
+has coarse kind `Deserialize` and the structured
 `ContainerLimit { limit }` materialization reason.
 
 ## Exact and wider values

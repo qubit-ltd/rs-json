@@ -39,6 +39,15 @@ facades only select whether normalization happens first and shape the public
 entry points. This avoids conflating trust boundaries or maintaining two
 error and accounting implementations.
 
+The ordinary protected-value methods `JsonDecoder::decode_value_str`,
+`decode_value_utf8`, and `decode_value_input` return `SafeJsonValue` and reject
+duplicate object keys. The separate `decode_unique_str`, `decode_unique_utf8`,
+and `decode_unique_seed_utf8` methods also reject duplicates, but produce an
+owned typed target from an intermediate tree to preserve native numeric Serde
+events across `arbitrary_precision` feature unification. Last-wins behavior is
+available only through `decode_value_last_wins_utf8` and
+`decode_value_last_wins_utf8_with_container_limit`.
+
 ### Owned unique-key decoding
 
 `JsonDecoder::decode_unique_str`, `decode_unique_utf8`, and
@@ -87,8 +96,11 @@ compatibility but the shared builder does not currently produce it. Other
 decode failures return `None`. The reason is independent of `DiagnosticPolicy`, contains no
 input text, and is preserved by `Clone`. Read it before `into_source()`;
 `JsonDecodeErrorSource` and its public variants remain unchanged, so existing
-coarse error mappings remain compatible. Materialization coordinates retain
-one-based UTF-8 byte columns and LF line breaks.
+coarse error mappings remain compatible. Ordinary target-deserialization
+coordinates retain the Serde backend's line and column convention. Lexical
+syntax columns count UTF-8 characters; duplicate-key and container-limit
+materialization coordinates point to the offending key or container opening,
+use one-based byte columns, and treat LF as a line break.
 
 ### Owned last-wins decoding
 
@@ -104,10 +116,12 @@ The scanner charges every source member against value limits, including values
 that are later replaced. Those value charges commit only after complete success;
 accepted raw input charges are separate and remain consumed after syntax, budget,
 or materialization failure. The optional container cap is distinct from
-root-inclusive structural `max_depth`: exceeding the cap records the first
-container opening, then scanning continues so later syntax or budget failures
-can take precedence. If `ContainerLimit { limit }` is returned, the ordinary
-error kind stays `Deserialize`, and
+root-inclusive structural `max_depth`: `max_depth` is enforced during lexical
+admission, while `max_containers` is checked after a complete scan. A structural
+depth or other admission budget error can preempt the container cap; after a
+cap overflow, later syntax errors can also take precedence. The cap records
+the opening byte of the first over-limit container. If
+`ContainerLimit { limit }` is returned, the ordinary error kind stays `Deserialize`, and
 `JsonDecodeError::materialization_error_reason()` exposes the structured reason.
 
 Numbers are validated from source lexemes before construction. Fractional and
@@ -322,9 +336,10 @@ available for compatibility and return bare `serde_json::Value`. Pass
 The root-crate compatibility matrix runs all eight combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order` against
 serde_json 1.0.135 and the latest resolvable version. Version 1.0.135 is the
-lowest compatibility baseline because `serde_json::Map::into_values()`,
-which was added in that release, is used by the crate. Matrix commands target
-the root crate's own unit and integration tests. The manifest requires
+compatibility baseline and provides the required `float_roundtrip`, `raw_value`,
+and `unbounded_depth` features. The crate
+consumes map entries through the stable iterator interface. Matrix commands
+target the root crate's own unit and integration tests. The manifest requires
 serde_json 1.0.135 or a compatible later 1.x release. If an existing lockfile
 needs updating, run `cargo update -p serde_json` before locked checks. An
 explicit incompatible version constraint must first be relaxed. Using this
