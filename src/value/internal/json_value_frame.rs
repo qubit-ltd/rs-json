@@ -8,9 +8,9 @@
 //! One guarded open array or object in a lexical JSON value builder.
 
 use std::collections::BTreeSet;
-use std::collections::HashMap;
 
 use crate::value::SafeJsonValue;
+use crate::value::internal::SafeValueBuilder;
 
 /// The container currently being materialized.
 pub(crate) enum JsonValueFrame {
@@ -19,14 +19,21 @@ pub(crate) enum JsonValueFrame {
         /// Child values retained while the array is being materialized.
         Vec<SafeJsonValue>,
     ),
+    /// Last-wins array constructed directly in its protected final container.
+    LastWinsArray(SafeValueBuilder),
     /// An object with a decoded key awaiting its corresponding value.
     Object {
         /// Values accumulated for this object.
         values: Vec<(String, SafeJsonValue)>,
         /// Decoded keys accepted for this object.
         keys: BTreeSet<String>,
-        /// Position of each first occurrence for last-wins replacement.
-        positions: HashMap<String, usize>,
+        /// Key emitted immediately before the next value.
+        pending_key: Option<String>,
+    },
+    /// Last-wins object constructed directly in its protected final container.
+    LastWinsObject {
+        /// Protected final map builder.
+        values: SafeValueBuilder,
         /// Key emitted immediately before the next value.
         pending_key: Option<String>,
     },

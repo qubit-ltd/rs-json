@@ -172,6 +172,36 @@ where
         self.engine.decode_value_last_wins_utf8(input, self.diagnostic_policy)
     }
 
+    /// Decodes a last-wins JSON document with a limit on open containers.
+    ///
+    /// Every source event is still scanned and charged after the first
+    /// container exceeds the limit, so syntax and budget errors retain their
+    /// usual precedence over the deserialization limit error.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - Complete UTF-8 JSON document.
+    /// * `max_containers` - Maximum number of simultaneously open arrays and
+    ///   objects; the root counts when it is a container.
+    ///
+    /// # Returns
+    ///
+    /// The guarded last-wins value after lexical and resource admission.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::decode_value_last_wins_utf8`], plus
+    /// a deserialization error at the first container opening beyond the
+    /// configured bound.
+    pub fn decode_value_last_wins_utf8_with_container_limit(
+        &mut self,
+        input: &[u8],
+        max_containers: usize,
+    ) -> Result<SafeJsonValue, JsonDecodeError<R, Q>> {
+        self.engine
+            .decode_value_last_wins_utf8_with_container_limit(input, self.diagnostic_policy, max_containers)
+    }
+
     /// UTF-8 string form of [`Self::decode_value_utf8`].
     ///
     /// # Parameters

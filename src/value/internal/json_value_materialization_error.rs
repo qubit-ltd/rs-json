@@ -22,4 +22,9 @@ pub(crate) enum JsonValueMaterializationError {
         /// Byte offset of the number token's first byte.
         offset: usize,
     },
+    /// A container began beyond an explicitly configured text boundary.
+    ContainerLimit {
+        /// Byte offset of the first container opening beyond the boundary.
+        offset: usize,
+    },
 }

@@ -43,6 +43,34 @@ fn test_last_wins_budget_counts_overwritten_members_and_rolls_back_value() {
 }
 
 #[test]
+fn test_bounded_last_wins_failure_keeps_input_and_rolls_back_partial_value() {
+    let input = br#"{"outer":{"x":[1],"x":[2]}}"#;
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(
+        JsonDecodeLimits::<JsonResource, usize>::builder()
+            .max_input_bytes(128)
+            .max_nodes(32)
+            .build(),
+    ));
+    let error = decoder
+        .decode_value_last_wins_utf8_with_container_limit(input, 2)
+        .expect_err("the nested array exceeds the configured container limit");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+
+    let syntax = br#"{"outer":[}"#;
+    let error = decoder
+        .decode_value_last_wins_utf8_with_container_limit(syntax, 0)
+        .expect_err("later malformed syntax must override the recorded container limit");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::InvalidJson);
+    assert_eq!(
+        decoder.session().input_budget().unwrap().used(),
+        input.len() + syntax.len()
+    );
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+}
+
+#[test]
 fn test_last_wins_obeys_root_inclusive_depth_limit() {
     let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
         .value_limits(

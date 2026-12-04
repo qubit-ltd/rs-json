@@ -313,6 +313,45 @@ where
         }
     }
 
+    /// Creates a deserialization failure with byte-based source coordinates.
+    ///
+    /// This is used when a lexical limit is detected at a source position
+    /// without asking Serde to deserialize the full document.
+    ///
+    /// # Parameters
+    ///
+    /// * `source` - Fixed deserialization diagnostic retained under detailed
+    ///   diagnostics.
+    /// * `raw_input_bytes` - Original input length in bytes.
+    /// * `line` - One-based line containing the rejected token.
+    /// * `column` - One-based byte column of the rejected token.
+    /// * `diagnostic_policy` - Whether to retain the source error.
+    ///
+    /// # Returns
+    ///
+    /// A deserialization error carrying the supplied source coordinates.
+    pub(crate) fn deserialize_at(
+        source: JsonError,
+        raw_input_bytes: usize,
+        line: usize,
+        column: usize,
+        diagnostic_policy: DiagnosticPolicy,
+    ) -> Self {
+        let source =
+            (diagnostic_policy == DiagnosticPolicy::Detailed).then(|| Arc::new(source) as Arc<dyn Error + Send + Sync>);
+        Self {
+            diagnostic_policy,
+            materialization_reason: None,
+            failure: JsonDecodeErrorSource::Deserialize {
+                raw_input_bytes,
+                normalized_input_bytes: None,
+                line,
+                column,
+                source,
+            },
+        }
+    }
+
     /// Creates a unique-key materialization failure with a safe subreason.
     ///
     /// # Parameters

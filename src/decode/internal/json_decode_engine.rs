@@ -413,6 +413,9 @@ where
                                 "invalid strict JSON number",
                                 offset,
                             ),
+                            JsonValueMaterializationError::ContainerLimit { .. } => {
+                                unreachable!("validated decoding does not configure a container limit")
+                            }
                         };
                         let (line, column) = Self::materialization_error_position(input, offset);
                         let source = JsonError::custom(format_args!("{message} at line {line} column {column}"));
@@ -450,6 +453,9 @@ where
             let reason = match source {
                 JsonValueMaterializationError::DuplicateKey { .. } => JsonMaterializationErrorReason::DuplicateKey,
                 JsonValueMaterializationError::InvalidNumber { .. } => JsonMaterializationErrorReason::InvalidNumber,
+                JsonValueMaterializationError::ContainerLimit { .. } => {
+                    unreachable!("validated decoding does not configure a container limit")
+                }
             };
             let (line, column) = Self::materialization_error_position(input, 0);
             let source = JsonError::custom(format_args!("materialization failed at line {line} column {column}"));
@@ -526,6 +532,45 @@ where
         input: &[u8],
         diagnostic_policy: DiagnosticPolicy,
     ) -> Result<SafeJsonValue, JsonDecodeError<R, Q>> {
+        self.decode_value_last_wins_utf8_inner(input, diagnostic_policy, None)
+    }
+
+    /// Decodes a last-wins document with a bound on simultaneously open
+    /// containers.
+    pub(in crate::decode) fn decode_value_last_wins_utf8_with_container_limit(
+        &mut self,
+        input: &[u8],
+        diagnostic_policy: DiagnosticPolicy,
+        max_containers: usize,
+    ) -> Result<SafeJsonValue, JsonDecodeError<R, Q>> {
+        self.decode_value_last_wins_utf8_inner(input, diagnostic_policy, Some(max_containers))
+    }
+
+    /// Shares accounting and transaction handling for bounded and unbounded
+    /// last-wins materialization.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - Complete UTF-8 JSON document to decode.
+    /// * `diagnostic_policy` - Policy controlling retained syntax details.
+    /// * `max_containers` - Optional maximum number of simultaneously open
+    ///   containers.
+    ///
+    /// # Returns
+    ///
+    /// A guarded value after scanning and accounting succeed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first input, UTF-8, lexical, materialization, or commit
+    /// failure. A bounded container error is returned only after the scan
+    /// completes successfully.
+    fn decode_value_last_wins_utf8_inner(
+        &mut self,
+        input: &[u8],
+        diagnostic_policy: DiagnosticPolicy,
+        max_containers: Option<usize>,
+    ) -> Result<SafeJsonValue, JsonDecodeError<R, Q>> {
         let raw_input_bytes = input.len();
         let depth_limit = self.session.value_budget().limits().max_depth();
         let has_value_limits = self.session.value_budget().limits().has_limits();
@@ -534,7 +579,10 @@ where
             JsonDecodeError::budget(source, JsonDecodeStage::Input, raw_input_bytes, None, diagnostic_policy)
         })?;
         from_utf8(input).map_err(|source| JsonDecodeError::invalid_utf8(source, raw_input_bytes, diagnostic_policy))?;
-        let mut builder = LexicalJsonValueBuilder::last_wins();
+        let mut builder = match max_containers {
+            Some(max_containers) => LexicalJsonValueBuilder::last_wins_with_container_limit(max_containers),
+            None => LexicalJsonValueBuilder::last_wins(),
+        };
         let scanned = JsonLexicalScanner::new(attempt.value_transaction_mut(), has_value_limits)
             .with_depth_limit(depth_limit)
             .scan_with_consumer(input, &mut builder);
@@ -557,22 +605,39 @@ where
                 JsonLexicalScanError::Consumer(JsonValueMaterializationError::DuplicateKey { .. }) => {
                     unreachable!("last-wins materialization does not reject duplicate keys")
                 }
+                JsonLexicalScanError::Consumer(JsonValueMaterializationError::ContainerLimit { .. }) => {
+                    unreachable!("container limits are checked after lexical scanning")
+                }
                 JsonLexicalScanError::EncodedStringLimit { .. } => {
                     unreachable!("this decoder configures no encoded-string limit")
                 }
             });
         }
-        let value = builder.finish_guarded().map_err(|source| {
-            let reason = match source {
-                JsonValueMaterializationError::DuplicateKey { .. } => JsonMaterializationErrorReason::DuplicateKey,
-                JsonValueMaterializationError::InvalidNumber { .. } => JsonMaterializationErrorReason::InvalidNumber,
-            };
-            JsonDecodeError::materialization(
+        let value = builder.finish_guarded().map_err(|source| match source {
+            JsonValueMaterializationError::ContainerLimit { offset } => {
+                let (line, column) = Self::materialization_error_position(input, offset);
+                JsonDecodeError::deserialize_at(
+                    JsonError::custom(format_args!(
+                        "maximum JSON container depth exceeded at line {line} column {column}"
+                    )),
+                    raw_input_bytes,
+                    line,
+                    column,
+                    diagnostic_policy,
+                )
+            }
+            JsonValueMaterializationError::DuplicateKey { .. } => JsonDecodeError::materialization(
                 JsonError::custom("JSON value materialization failed"),
-                reason,
+                JsonMaterializationErrorReason::DuplicateKey,
                 raw_input_bytes,
                 diagnostic_policy,
-            )
+            ),
+            JsonValueMaterializationError::InvalidNumber { .. } => JsonDecodeError::materialization(
+                JsonError::custom("JSON value materialization failed"),
+                JsonMaterializationErrorReason::InvalidNumber,
+                raw_input_bytes,
+                diagnostic_policy,
+            ),
         })?;
         attempt.commit().map_err(|source| {
             JsonDecodeError::budget(
@@ -816,6 +881,9 @@ where
                     "invalid strict JSON number",
                     offset,
                 ),
+                JsonValueMaterializationError::ContainerLimit { .. } => {
+                    unreachable!("seed decoding does not configure a container limit")
+                }
             };
             let (line, column) = Self::materialization_error_position(input, offset);
             let error = JsonError::custom(format_args!("{message} at line {line} column {column}"));
@@ -1241,6 +1309,9 @@ where
                     input,
                     metadata,
                 )));
+            }
+            Err(JsonValueMaterializationError::ContainerLimit { .. }) => {
+                unreachable!("JCS decoding does not configure a container limit")
             }
         };
         attempt.commit().map_err(|source| {

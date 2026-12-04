@@ -72,6 +72,24 @@ impl SafeValueBuilder {
         super::super::safe_json_value::maybe_panic_after_guarded_insert();
     }
 
+    /// Inserts or replaces a member and iteratively drops any replaced tree.
+    ///
+    /// # Parameters
+    ///
+    /// * `key` - Object key associated with the child subtree.
+    /// * `child` - Owned JSON subtree to insert at that key.
+    pub(crate) fn insert_last_wins(&mut self, key: String, child: SafeJsonValue) {
+        let Value::Object(values) = self.value.as_mut().expect("builder is active") else {
+            unreachable!()
+        };
+        let slot = values.entry(key).or_insert(Value::Null);
+        let old = std::mem::replace(slot, Value::Null);
+        let old = SafeJsonValue::new(old);
+        *slot = child.into_value();
+        drop(old);
+        super::super::safe_json_value::maybe_panic_after_guarded_insert();
+    }
+
     /// Transfers the completed tree out of the guarded builder.
     pub(crate) fn finish(mut self) -> Value {
         self.value.take().expect("builder is active")

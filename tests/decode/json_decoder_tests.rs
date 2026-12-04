@@ -74,6 +74,110 @@ fn test_decode_value_last_wins_preserves_original_member_position() {
 }
 
 #[test]
+fn test_last_wins_replacement_cleans_deep_replaced_subtree() {
+    let replaced = format!("{}0{}", "[".repeat(4_096), "]".repeat(4_096));
+    let input = format!(r#"{{"x":{replaced},"y":true,"x":null}}"#);
+    let value = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8(input.as_bytes())
+        .expect("the final duplicate member should replace its deep prior subtree");
+    assert_eq!(value.as_value()["x"], Value::Null);
+    assert_eq!(value.as_value()["y"], true);
+}
+
+#[test]
+fn test_last_wins_container_limit_counts_open_containers_and_reports_byte_position() {
+    let arrays_128 = nested_array(128);
+    assert!(
+        JsonDecoder::unlimited()
+            .decode_value_last_wins_utf8_with_container_limit(arrays_128.as_bytes(), 128)
+            .is_ok()
+    );
+
+    let arrays_129 = nested_array(129);
+    let error = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8_with_container_limit(arrays_129.as_bytes(), 128)
+        .expect_err("the 129th simultaneously open container must exceed the limit");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!((error.line(), error.column()), (Some(1), Some(129)));
+
+    let objects_128 = format!("{}null{}", r#"{"x":"#.repeat(128), "}".repeat(128));
+    assert!(
+        JsonDecoder::unlimited()
+            .decode_value_last_wins_utf8_with_container_limit(objects_128.as_bytes(), 128)
+            .is_ok()
+    );
+    let objects_129 = format!("{}null{}", r#"{"x":"#.repeat(129), "}".repeat(129));
+    let error = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8_with_container_limit(objects_129.as_bytes(), 128)
+        .expect_err("the 129th nested object must exceed the limit");
+    assert_eq!((error.line(), error.column()), (Some(1), Some(641)));
+
+    let irregular = r#"{"outer":[{}, {"empty":[]}]}"#;
+    assert!(
+        JsonDecoder::unlimited()
+            .decode_value_last_wins_utf8_with_container_limit(irregular.as_bytes(), 4)
+            .is_ok()
+    );
+    let error = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8_with_container_limit(irregular.as_bytes(), 3)
+        .expect_err("the third open container must exceed the limit");
+    assert_eq!((error.line(), error.column()), (Some(1), Some(24)));
+
+    let multiline = "{\n  \"中\": [\n {}]\n}";
+    let error = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8_with_container_limit(multiline.as_bytes(), 1)
+        .expect_err("the nested array exceeds the root object limit");
+    assert_eq!((error.line(), error.column()), (Some(2), Some(10)));
+
+    assert!(
+        JsonDecoder::unlimited()
+            .decode_value_last_wins_utf8(arrays_129.as_bytes())
+            .is_ok(),
+        "the existing unbounded entry point must retain its behavior"
+    );
+}
+
+#[test]
+fn test_last_wins_container_limit_defers_to_lexical_and_structure_errors() {
+    assert!(
+        JsonDecoder::unlimited()
+            .decode_value_last_wins_utf8_with_container_limit(b"null", 0)
+            .is_ok()
+    );
+
+    let syntax = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8_with_container_limit(b"[[}", 0)
+        .expect_err("syntax errors must win after a container limit is observed");
+    assert_eq!(syntax.kind(), JsonDecodeErrorKind::InvalidJson);
+
+    let number = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8_with_container_limit(br#"{"x":1e400}"#, 0)
+        .expect_err("numeric range errors must win after a container limit is observed");
+    assert_eq!(number.kind(), JsonDecodeErrorKind::InvalidJson);
+
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .value_limits(
+            JsonValueLimits::<JsonResource, usize>::builder()
+                .structure_limits(
+                    qubit_budget::StructureLimits::builder().depth_limit(ResourceLimit::new(JsonResource::Depth, 1)),
+                )
+                .build(),
+        )
+        .build();
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits));
+    let structure = decoder
+        .decode_value_last_wins_utf8_with_container_limit(b"[[]]", 0)
+        .expect_err("configured structure limits must retain precedence");
+    assert_eq!(structure.kind(), JsonDecodeErrorKind::Budget);
+
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder().max_nodes(1).build();
+    let budget = JsonDecoder::new(JsonDecodeSession::from_limits(limits))
+        .decode_value_last_wins_utf8_with_container_limit(b"[[0]]", 0)
+        .expect_err("later lexical budget violations must still be scanned");
+    assert_eq!(budget.kind(), JsonDecodeErrorKind::Budget);
+}
+
+#[test]
 fn test_decode_value_last_wins_keeps_strict_number_range() {
     for input in [b"18446744073709551616".as_slice(), b"1e400".as_slice()] {
         let error = JsonDecoder::unlimited()

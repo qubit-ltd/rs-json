@@ -31,6 +31,10 @@ pub(crate) struct LexicalJsonValueBuilder {
     model: JsonNumberModel,
     /// Whether repeated decoded object keys replace the earlier member.
     last_wins: bool,
+    /// Optional maximum number of simultaneously open containers.
+    container_limit: Option<usize>,
+    /// First container opening beyond the optional bound.
+    container_limit_offset: Option<usize>,
     /// Open container frames paired with scanner begin/end events.
     frames: Vec<JsonValueFrame>,
     /// Completed root, populated only after all its children have been built.
@@ -49,6 +53,8 @@ impl LexicalJsonValueBuilder {
         Self {
             model,
             last_wins: false,
+            container_limit: None,
+            container_limit_offset: None,
             frames: Vec::new(),
             root: None,
             error: None,
@@ -62,6 +68,23 @@ impl LexicalJsonValueBuilder {
     pub(crate) fn last_wins() -> Self {
         let mut builder = Self::new(JsonNumberModel::Integer64);
         builder.last_wins = true;
+        builder
+    }
+
+    /// Creates a last-wins builder bounded by simultaneously open containers.
+    ///
+    /// # Parameters
+    ///
+    /// * `max_containers` - Maximum number of open arrays and objects allowed
+    ///   during materialization.
+    ///
+    /// # Returns
+    ///
+    /// A builder that records the first container opening beyond the bound
+    /// and stops constructing values while its caller continues scanning.
+    pub(crate) fn last_wins_with_container_limit(max_containers: usize) -> Self {
+        let mut builder = Self::last_wins();
+        builder.container_limit = Some(max_containers);
         builder
     }
 
@@ -150,6 +173,9 @@ impl LexicalJsonValueBuilder {
         if let Some(error) = self.error.take() {
             return Err(error);
         }
+        if let Some(offset) = self.container_limit_offset {
+            return Err(JsonValueMaterializationError::ContainerLimit { offset });
+        }
         debug_assert!(self.frames.is_empty());
         Ok(self.root.take().expect("scanner-complete event stream has one root"))
     }
@@ -170,6 +196,9 @@ impl LexicalJsonValueBuilder {
     ///
     /// Returns a materialization error when the event cannot be represented.
     fn accept_inner(&mut self, event: JsonLexicalEvent<'_>) -> Result<(), JsonValueMaterializationError> {
+        if self.container_limit_offset.is_some() {
+            return Ok(());
+        }
         match event {
             JsonLexicalEvent::Null { .. } => self.try_push_value(Value::Null),
             JsonLexicalEvent::Boolean { value, .. } => self.try_push_value(Value::Bool(value)),
@@ -209,44 +238,93 @@ impl LexicalJsonValueBuilder {
                 let key = serde_json::from_slice::<String>(token).expect("scanner admitted valid JSON key");
                 self.accept_decoded_key_inner(key, offset)
             }
-            JsonLexicalEvent::BeginArray { .. } => {
-                self.frames.push(JsonValueFrame::Array(Vec::new()));
+            JsonLexicalEvent::BeginArray { offset } => {
+                if self.exceeds_container_limit() {
+                    return self.reject_container_limit(offset);
+                }
+                if self.last_wins {
+                    self.frames
+                        .push(JsonValueFrame::LastWinsArray(SafeValueBuilder::array()));
+                } else {
+                    self.frames.push(JsonValueFrame::Array(Vec::new()));
+                }
                 Ok(())
             }
-            JsonLexicalEvent::BeginObject { .. } => {
-                self.frames.push(JsonValueFrame::Object {
-                    values: Vec::new(),
-                    keys: BTreeSet::new(),
-                    positions: std::collections::HashMap::new(),
-                    pending_key: None,
-                });
+            JsonLexicalEvent::BeginObject { offset } => {
+                if self.exceeds_container_limit() {
+                    return self.reject_container_limit(offset);
+                }
+                if self.last_wins {
+                    self.frames.push(JsonValueFrame::LastWinsObject {
+                        values: SafeValueBuilder::object(),
+                        pending_key: None,
+                    });
+                } else {
+                    self.frames.push(JsonValueFrame::Object {
+                        values: Vec::new(),
+                        keys: BTreeSet::new(),
+                        pending_key: None,
+                    });
+                }
                 Ok(())
             }
-            JsonLexicalEvent::EndArray { .. } => {
-                let Some(JsonValueFrame::Array(values)) = self.frames.pop() else {
+            JsonLexicalEvent::EndArray { .. } => match self.frames.pop().expect("scanner emits matched array events") {
+                JsonValueFrame::Array(values) => {
+                    let mut builder = SafeValueBuilder::array_with_capacity(values.len());
+                    for value in values {
+                        builder.push(value);
+                    }
+                    self.try_push_value(builder.finish())
+                }
+                JsonValueFrame::LastWinsArray(builder) => self.try_push_value(builder.finish()),
+                JsonValueFrame::Object { .. } | JsonValueFrame::LastWinsObject { .. } => {
                     unreachable!("scanner emits matched array events")
-                };
-                let mut builder = SafeValueBuilder::array_with_capacity(values.len());
-                for value in values {
-                    builder.push(value);
                 }
-                self.try_push_value(builder.finish())
-            }
+            },
             JsonLexicalEvent::EndObject { .. } => {
-                let Some(JsonValueFrame::Object {
-                    values, pending_key, ..
-                }) = self.frames.pop()
-                else {
-                    unreachable!("scanner emits matched object events")
-                };
-                debug_assert!(pending_key.is_none());
-                let mut builder = SafeValueBuilder::object();
-                for (key, value) in values {
-                    builder.insert(key, value);
+                match self.frames.pop().expect("scanner emits matched object events") {
+                    JsonValueFrame::Object {
+                        values, pending_key, ..
+                    } => {
+                        debug_assert!(pending_key.is_none());
+                        let mut builder = SafeValueBuilder::object();
+                        for (key, value) in values {
+                            builder.insert(key, value);
+                        }
+                        self.try_push_value(builder.finish())
+                    }
+                    JsonValueFrame::LastWinsObject { values, pending_key } => {
+                        debug_assert!(pending_key.is_none());
+                        self.try_push_value(values.finish())
+                    }
+                    JsonValueFrame::Array(_) | JsonValueFrame::LastWinsArray(_) => {
+                        unreachable!("scanner emits matched object events")
+                    }
                 }
-                self.try_push_value(builder.finish())
             }
         }
+    }
+
+    /// Reports whether opening one more container would exceed the bound.
+    fn exceeds_container_limit(&self) -> bool {
+        self.container_limit.is_some_and(|limit| self.frames.len() >= limit)
+    }
+
+    /// Records the first over-limit opening and drops partial state safely.
+    ///
+    /// # Parameters
+    ///
+    /// * `offset` - Byte offset of the container opening that exceeds the
+    ///   configured limit.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())`, allowing lexical scanning and accounting to continue.
+    fn reject_container_limit(&mut self, offset: usize) -> Result<(), JsonValueMaterializationError> {
+        self.container_limit_offset = Some(offset);
+        self.frames.clear();
+        self.root.take();
+        Ok(())
     }
 
     /// Records a decoded object key after the scanner has admitted its token.
@@ -265,14 +343,19 @@ impl LexicalJsonValueBuilder {
     /// Returns a duplicate-key error when the current object already contains
     /// the decoded key.
     fn accept_decoded_key_inner(&mut self, key: String, offset: usize) -> Result<(), JsonValueMaterializationError> {
-        let Some(JsonValueFrame::Object { keys, pending_key, .. }) = self.frames.last_mut() else {
-            unreachable!("scanner emits keys within objects")
-        };
-        if keys.contains(key.as_str()) && !self.last_wins {
-            return Err(JsonValueMaterializationError::DuplicateKey { offset });
+        match self.frames.last_mut().expect("scanner emits keys within objects") {
+            JsonValueFrame::Object { keys, pending_key, .. } => {
+                if keys.contains(key.as_str()) {
+                    return Err(JsonValueMaterializationError::DuplicateKey { offset });
+                }
+                keys.insert(key.clone());
+                *pending_key = Some(key);
+            }
+            JsonValueFrame::LastWinsObject { pending_key, .. } => *pending_key = Some(key),
+            JsonValueFrame::Array(_) | JsonValueFrame::LastWinsArray(_) => {
+                unreachable!("scanner emits keys within objects")
+            }
         }
-        keys.insert(key.clone());
-        *pending_key = Some(key);
         Ok(())
     }
 
@@ -294,23 +377,16 @@ impl LexicalJsonValueBuilder {
         let guarded = SafeJsonValue::new(value);
         match self.frames.last_mut() {
             Some(JsonValueFrame::Array(values)) => values.push(guarded),
+            Some(JsonValueFrame::LastWinsArray(values)) => values.push(guarded),
             Some(JsonValueFrame::Object {
-                values,
-                positions,
-                pending_key,
-                ..
+                values, pending_key, ..
             }) => {
                 let key = pending_key.take().expect("object value follows key event");
-                if self.last_wins {
-                    if let Some(position) = positions.get(&key).copied() {
-                        values[position].1 = guarded;
-                    } else {
-                        positions.insert(key.clone(), values.len());
-                        values.push((key, guarded));
-                    }
-                } else {
-                    values.push((key, guarded));
-                }
+                values.push((key, guarded));
+            }
+            Some(JsonValueFrame::LastWinsObject { values, pending_key }) => {
+                let key = pending_key.take().expect("object value follows key event");
+                values.insert_last_wins(key, guarded);
             }
             None => {
                 debug_assert!(self.root.is_none());
