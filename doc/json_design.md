@@ -465,6 +465,13 @@ bounding its own callback work and ensuring that traversal terminates.
 
 ## Public error model
 
+When an application admits a protected tree and then runs its own Serde seed,
+`JsonDecodeError::from_deserialization_error` adapts the already-produced
+`serde_json::Error`; it does not repeat parsing or admission. The [user guide
+example](user_guide.md#adapt-a-seed-error-after-tree-admission) shows the raw
+length, unavailable normalized length and source coordinates, and the
+`Detailed`/`Redacted` source behavior.
+
 Public errors are divided by domain:
 
 1. `decode::JsonDecodeError` and its owned `JsonDecodeErrorSource`, shared by

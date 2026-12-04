@@ -277,6 +277,11 @@ visitor 若创建新后代，需要自行限制回调工作量并确保遍历终
 
 ## 公开错误模型
 
+应用将受保护树准入后再运行自己的 Serde seed 时，
+`JsonDecodeError::from_deserialization_error` 可以适配已经产生的
+`serde_json::Error`，不会重复解析或准入。[用户指南示例](user_guide.zh_CN.md#准入树之后适配-seed-错误)
+展示原始长度、不可用的规范化长度与来源坐标，以及 `Detailed`/`Redacted` 来源行为。
+
 公开错误和诊断类型按领域划分：
 
 1. `decode::JsonDecodeError` 及其 owned `JsonDecodeErrorSource`：普通与规范化 decoder 共用；JCS 专属错误为 `JcsDecodeError`。

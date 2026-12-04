@@ -1105,6 +1105,67 @@ reason 和源码坐标。validated 解码返回 `Decode` 错误时，错误中�
 `JsonTreeMutateError`。JCS 解码另返回 `JcsDecodeError`：普通输入、预算和深度限制在 `Decode` 中，重复键由
 `DuplicateKey` 标识并带有源坐标；`MaterializationDepthLimit` 仅作为历史兼容变体保留。
 
+### 准入树之后适配 seed 错误
+
+应用先将 JSON 准入为受保护树，再运行自己的 Serde seed 时，seed 错误属于后续独立操作。下面的例子包装已有的
+`serde_json::Error`；适配器不会重新解析或准入，也无法从树中推断规范化长度或原文坐标。基于 Value 的
+反序列化器没有原始来源位置，但适配器仍记录调用方提供的原始字节长度。
+
+```rust
+use qubit_budget::json::JsonResource;
+use qubit_json::decode::{DiagnosticPolicy, JsonDecodeError, JsonDecodeErrorKind, JsonDecoder};
+use serde::de::{DeserializeSeed, Deserializer};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Record {
+    count: u64,
+}
+
+struct RecordSeed;
+
+impl<'de> DeserializeSeed<'de> for RecordSeed {
+    type Value = Record;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Record::deserialize(deserializer)
+    }
+}
+
+let input = r#"{"count":"not-an-integer"}"#;
+for policy in [DiagnosticPolicy::Redacted, DiagnosticPolicy::Detailed] {
+    let mut decoder = JsonDecoder::unlimited().with_diagnostic_policy(policy);
+    let tree = decoder.decode_value_str(input)?;
+    let serde_error = RecordSeed
+        .deserialize(tree.into_value())
+        .expect_err("字符串不能反序列化为 u64");
+    let error: JsonDecodeError<JsonResource> = JsonDecodeError::from_deserialization_error(
+        serde_error,
+        input.len(),
+        policy,
+    );
+
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(error.raw_input_bytes(), input.len());
+    assert_eq!(error.normalized_input_bytes(), None);
+    assert_eq!(error.line(), None);
+    assert_eq!(error.column(), None);
+    match error.into_source() {
+        qubit_json::decode::JsonDecodeErrorSource::Deserialize { source, .. } => {
+            assert_eq!(source.is_some(), policy == DiagnosticPolicy::Detailed);
+        }
+        source => panic!("适配后的来源类型不符合预期：{source:?}"),
+    }
+}
+Ok::<(), JsonDecodeError<JsonResource>>(())
+```
+
+适配器仅在 `Detailed` 下保留来源错误。`Redacted` 仍保留稳定的 `Deserialize` 类别和构造时提供的元数据，
+但会丢弃 Serde 来源对象。
+
 上述脱敏边界针对库生成的诊断。`JsonValidatedDecodeError::Policy` 会保留数字策略回调返回的错误；
 当该错误实现 `Error + 'static` 时，`Error::source()` 可以取得它。外层错误的 `Display` 和
 `Debug` 不格式化这个值，但 source 链仍可能包含敏感文本。`DiagnosticPolicy::Redacted` 不会清理
