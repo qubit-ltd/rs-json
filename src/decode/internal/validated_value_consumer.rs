@@ -28,10 +28,12 @@ use crate::value::internal::LexicalJsonValueBuilder;
 ///
 /// The container stack records only unclosed containers. When path tracking is
 /// disabled, callback paths are not built, while builder behavior, limits, and
-/// container progression remain identical. Object key segments are pushed only
-/// after key acceptance and are popped after the scalar or whole child
-/// container ends. The builder protects partial materialization; this consumer
-/// never commits the surrounding decode transaction.
+/// container progression remain identical in the value builder, while this
+/// consumer's path and container stack stay unallocated. Object key segments
+/// are pushed only after key acceptance and are popped after the scalar or
+/// whole child container ends when path tracking is enabled. The builder
+/// protects partial materialization; this consumer never commits the
+/// surrounding decode transaction.
 ///
 /// # Type Parameters
 ///
@@ -112,18 +114,16 @@ impl<F, E> ValidatedValueConsumer<F, E> {
     /// Completes one scalar or container and advances/pops its parent path
     /// state.
     fn complete_value(&mut self) {
+        if !self.track_path {
+            return;
+        }
         if let Some(parent) = self.containers.last_mut() {
             match parent {
                 ValidatedContainer::Array { next_index } => {
-                    if self.track_path {
-                        self.path.pop();
-                    }
                     *next_index = next_index.saturating_add(1);
                 }
                 ValidatedContainer::Object => {
-                    if self.track_path {
-                        self.path.pop();
-                    }
+                    self.path.pop();
                 }
             }
         }
@@ -168,7 +168,9 @@ where
                 offset,
             });
         }
-        debug_assert!(self.track_path || self.path.is_empty());
+        debug_assert!(
+            self.track_path || (self.path.is_empty() && self.containers.is_empty())
+        );
         Ok(())
     }
 
@@ -195,7 +197,9 @@ where
                 offset,
             });
         }
-        debug_assert!(self.track_path || self.path.is_empty());
+        debug_assert!(
+            self.track_path || (self.path.is_empty() && self.containers.is_empty())
+        );
         Ok(())
     }
 
@@ -213,7 +217,9 @@ where
     fn before_number(&mut self, token: &'input str, offset: usize) -> Result<(), Self::Error> {
         self.next_number_policy = (self.policy)(&self.path, JsonNumberToken::from_validated(token, offset))
             .map_err(|source| ValidatedConsumerError::Policy { source, offset })?;
-        debug_assert!(self.track_path || self.path.is_empty());
+        debug_assert!(
+            self.track_path || (self.path.is_empty() && self.containers.is_empty())
+        );
         Ok(())
     }
 
@@ -275,7 +281,10 @@ where
                         source,
                         context: JsonDecodeContext::Value,
                     })?;
-                self.containers.push(ValidatedContainer::Array { next_index: 0 });
+                if self.track_path {
+                    self.containers
+                        .push(ValidatedContainer::Array { next_index: 0 });
+                }
             }
             JsonLexicalEvent::BeginObject { .. } => {
                 self.builder
@@ -284,7 +293,9 @@ where
                         source,
                         context: JsonDecodeContext::Value,
                     })?;
-                self.containers.push(ValidatedContainer::Object);
+                if self.track_path {
+                    self.containers.push(ValidatedContainer::Object);
+                }
             }
             JsonLexicalEvent::EndArray { .. } | JsonLexicalEvent::EndObject { .. } => {
                 self.builder
@@ -293,7 +304,9 @@ where
                         source,
                         context: JsonDecodeContext::Value,
                     })?;
-                self.containers.pop();
+                if self.track_path {
+                    self.containers.pop();
+                }
                 self.complete_value();
             }
             other => {
@@ -306,7 +319,110 @@ where
                 self.complete_value();
             }
         }
-        debug_assert!(self.track_path || self.path.is_empty());
+        debug_assert!(
+            self.track_path || (self.path.is_empty() && self.containers.is_empty())
+        );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preserve_number_policy(
+        path: &[JsonPathSegment],
+        _: JsonNumberToken<'_>,
+    ) -> Result<JsonNumberPolicy, ()> {
+        assert!(path.is_empty());
+        Ok(JsonNumberPolicy::Preserve)
+    }
+
+    #[test]
+    fn no_path_mode_does_not_allocate_traversal_state() {
+        let mut consumer = ValidatedValueConsumer::new(
+            JsonValidatedDecodeOptions::builder().build(),
+            preserve_number_policy,
+            JsonNumberModel::Integer64WithFiniteFallback,
+            false,
+        );
+        macro_rules! assert_no_traversal_state {
+            () => {{
+                assert!(consumer.path.is_empty());
+                assert_eq!(consumer.path.capacity(), 0);
+                assert!(consumer.containers.is_empty());
+                assert_eq!(consumer.containers.capacity(), 0);
+            }};
+        }
+        macro_rules! before_value {
+            ($offset:expr) => {{
+                consumer
+                    .before_value(0, $offset)
+                    .unwrap_or_else(|_| panic!());
+                assert_no_traversal_state!();
+            }};
+        }
+        macro_rules! before_number {
+            ($token:expr, $offset:expr) => {{
+                consumer
+                    .before_number($token, $offset)
+                    .unwrap_or_else(|_| panic!());
+                assert_no_traversal_state!();
+            }};
+        }
+        macro_rules! consume {
+            ($event:expr) => {{
+                consumer.event($event).unwrap_or_else(|_| panic!());
+                assert_no_traversal_state!();
+            }};
+        }
+
+        before_value!(0);
+        consume!(JsonLexicalEvent::BeginArray { offset: 0 });
+        before_value!(1);
+        consume!(JsonLexicalEvent::BeginObject { offset: 1 });
+        consumer.before_key(2).unwrap_or_else(|_| panic!());
+        assert_no_traversal_state!();
+        consume!(JsonLexicalEvent::Key {
+            token: br#""a""#,
+            offset: 2
+        });
+        before_value!(3);
+        consume!(JsonLexicalEvent::BeginArray { offset: 3 });
+        before_value!(4);
+        before_number!("1", 4);
+        consume!(JsonLexicalEvent::Number {
+            token: b"1",
+            offset: 4
+        });
+        before_value!(5);
+        consume!(JsonLexicalEvent::BeginObject { offset: 5 });
+        consumer.before_key(6).unwrap_or_else(|_| panic!());
+        assert_no_traversal_state!();
+        consume!(JsonLexicalEvent::Key {
+            token: br#""b""#,
+            offset: 6
+        });
+        before_value!(7);
+        consume!(JsonLexicalEvent::Boolean {
+            value: true,
+            offset: 7
+        });
+        consume!(JsonLexicalEvent::EndObject { offset: 8 });
+        consume!(JsonLexicalEvent::EndArray { offset: 9 });
+        consume!(JsonLexicalEvent::EndObject { offset: 10 });
+        before_value!(11);
+        consume!(JsonLexicalEvent::String {
+            token: br#""x""#,
+            offset: 11
+        });
+        consume!(JsonLexicalEvent::EndArray { offset: 12 });
+
+        assert_eq!(consumer.nodes, 9);
+        let value = consumer.finish().unwrap_or_else(|_| panic!());
+        assert_eq!(
+            value.as_value(),
+            &serde_json::json!([{"a": [1, {"b": true}]}, "x"])
+        );
     }
 }
