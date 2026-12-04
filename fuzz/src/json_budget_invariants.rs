@@ -15,6 +15,7 @@ use qubit_budget::json::JsonValueBudget;
 use qubit_budget::json::JsonValueLimits;
 use qubit_json::decode::JsonDecodeErrorKind;
 use qubit_json::decode::JsonDecoder;
+use qubit_json::decode::JsonMaterializationErrorReason;
 use qubit_json::value::AccountingJsonValueSeed;
 use serde::de::DeserializeSeed;
 use serde::de::IgnoredAny;
@@ -22,7 +23,9 @@ use serde_json::Value;
 
 use crate::input_limit::bounded_input;
 use crate::json_number_contract::numbers_fit_contract;
+use crate::json_reference::LiteralSourceMetrics;
 use crate::json_reference::parse_literal_value;
+use crate::json_reference::parse_literal_value_with_metrics;
 
 /// Number of control bytes before a budget fuzz payload.
 pub const CONTROL_BYTES: usize = 18;
@@ -80,7 +83,7 @@ pub fn assert_json_budget_fuzz_input(data: &[u8]) {
         .build();
     assert_json_budget_invariants(input, control_limit(control, INPUT, 4096), limits);
 
-    assert_last_wins_differential(input);
+    assert_last_wins_differential_with_control(input, control);
 
     let Ok(value) = parse_literal_value(input) else {
         return;
@@ -101,27 +104,129 @@ pub fn assert_json_budget_fuzz_input(data: &[u8]) {
 }
 
 /// Compares both last-wins entry points with the independent literal-key
-/// oracle for complete, shallow JSON documents inside the strict number range.
+/// oracle and checks their source accounting inside the strict number range.
 pub fn assert_last_wins_differential(input: &[u8]) {
-    if input.len() > 4096 || !numbers_fit_contract(input) {
-        return;
+    let mut control = [0; CONTROL_BYTES];
+    for pair in control.chunks_exact_mut(2) {
+        pair[0] = 2;
     }
-    let Ok(expected) = parse_literal_value(input) else {
+    assert_last_wins_differential_with_control(input, &control);
+}
+
+/// Runs both last-wins entry points with independent source-derived resource
+/// controls and sessions.
+pub fn assert_last_wins_differential_with_control(input: &[u8], control: &[u8; CONTROL_BYTES]) {
+    let oracle = (input.len() <= 4096 && numbers_fit_contract(input))
+        .then(|| parse_literal_value_with_metrics(input).ok())
+        .flatten();
+    let Some((expected, metrics)) = oracle else {
+        assert_last_wins_transaction_basics(input, control, None);
         return;
     };
-    if reference_usage(&expected, input.len())[DEPTH] > 32 {
-        return;
+    let source_usage = source_usage(metrics, input.len());
+    assert_last_wins_transaction_basics(
+        input,
+        control,
+        Some((&expected, source_usage, metrics.container_peak)),
+    );
+
+    if metrics.container_peak > 0 {
+        let cap = metrics.container_peak - 1;
+        let mut decoder = JsonDecoder::with_limits(limits_from(source_usage));
+        let error = decoder
+            .decode_value_last_wins_utf8_with_container_limit(input, cap)
+            .expect_err("a cap below source container peak must reject");
+        assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+        assert_eq!(
+            error.materialization_error_reason(),
+            Some(JsonMaterializationErrorReason::ContainerLimit { limit: cap })
+        );
+        assert_eq!(
+            decoder.session().input_budget().unwrap().used(),
+            input.len()
+        );
+        assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+        assert_eq!(
+            decoder.session().value_budget().used_payload_bytes(),
+            Some(0)
+        );
     }
+}
+
+fn assert_last_wins_transaction_basics(
+    input: &[u8],
+    control: &[u8; CONTROL_BYTES],
+    oracle: Option<(&Value, [usize; DIMENSION_COUNT], usize)>,
+) {
     for bounded in [false, true] {
-        let mut decoder = JsonDecoder::unlimited();
-        let actual = if bounded {
-            decoder.decode_value_last_wins_utf8_with_container_limit(input, 64)
+        let (limits, input_limit) = oracle.map_or_else(
+            || {
+                (
+                    JsonDecodeLimits::<JsonResource, usize>::builder()
+                        .max_input_bytes(input.len())
+                        .build(),
+                    input.len(),
+                )
+            },
+            |(_, exact, _)| {
+                let mut selected = exact;
+                for (dimension, used) in selected.iter_mut().enumerate() {
+                    let raw =
+                        u16::from_le_bytes([control[dimension * 2], control[dimension * 2 + 1]]);
+                    *used = select_budget_limit(raw, *used);
+                }
+                let input_limit = selected[INPUT];
+                (limits_from(selected), input_limit)
+            },
+        );
+        let mut decoder = JsonDecoder::with_limits(limits);
+        let before = usage(decoder.session().value_budget());
+        let result = if bounded {
+            let source_peak = oracle.map_or(64, |(_, _, peak)| peak);
+            let cap = usize::from(control[16]) % source_peak.saturating_add(2);
+            decoder.decode_value_last_wins_utf8_with_container_limit(input, cap)
         } else {
             decoder.decode_value_last_wins_utf8(input)
         };
-        let actual = actual.expect("shallow oracle-available last-wins input decodes");
-        assert_literal_values_equal(actual.as_value(), &expected);
+        if let (Ok(actual), Some((expected, _, _))) = (&result, oracle) {
+            assert_literal_values_equal(actual.as_value(), expected);
+        }
+        let expected_input = if input_limit >= input.len() {
+            input.len()
+        } else {
+            0
+        };
+        assert_eq!(
+            decoder.session().input_budget().unwrap().used(),
+            expected_input
+        );
+        if result.is_err() {
+            assert_eq!(usage(decoder.session().value_budget()), before);
+        } else if let Some((_, exact, _)) = oracle {
+            assert_eq!(
+                decoder.session().value_budget().used_nodes(),
+                Some(exact[NODES])
+            );
+            assert_eq!(
+                decoder.session().value_budget().used_payload_bytes(),
+                Some(exact[PAYLOAD_BYTES])
+            );
+        }
     }
+}
+
+fn source_usage(metrics: LiteralSourceMetrics, input_bytes: usize) -> [usize; DIMENSION_COUNT] {
+    [
+        input_bytes,
+        metrics.value_depth,
+        metrics.nodes,
+        metrics.sequence_items,
+        metrics.map_entries,
+        metrics.key_bytes,
+        metrics.string_bytes,
+        metrics.number_bytes,
+        metrics.payload_bytes,
+    ]
 }
 
 fn assert_literal_values_equal(actual: &Value, expected: &Value) {
@@ -200,7 +305,10 @@ pub fn assert_json_budget_invariants(
             let result = decoder.decode_utf8::<Value>(input);
             let after = usage(decoder.session().value_budget());
             if result.is_err() {
-                assert_eq!(after, before, "failed decoding must not publish value charges");
+                assert_eq!(
+                    after, before,
+                    "failed decoding must not publish value charges"
+                );
             } else {
                 assert!(after.0 >= before.0);
                 assert!(after.1 >= before.1);
@@ -220,10 +328,13 @@ pub fn assert_json_budget_invariants(
         let expected = {
             let mut transaction = value_budget.transaction();
             let mut deserializer = serde_json::Deserializer::from_slice(input);
-            let decoded = AccountingJsonValueSeed::new(&mut transaction).deserialize(&mut deserializer);
+            let decoded =
+                AccountingJsonValueSeed::new(&mut transaction).deserialize(&mut deserializer);
             if decoded.is_ok() && deserializer.end().is_ok() && commit_success {
                 let staged = (transaction.used_nodes(), transaction.used_payload_bytes());
-                transaction.commit().expect("fully admitted seed transaction commits");
+                transaction
+                    .commit()
+                    .expect("fully admitted seed transaction commits");
                 staged
             } else {
                 before
@@ -299,14 +410,28 @@ fn limits_from(measured: [usize; DIMENSION_COUNT]) -> JsonDecodeLimits<JsonResou
         .build()
 }
 
-fn assert_single_decode(input: &[u8], exact: [usize; DIMENSION_COUNT], limits: [usize; DIMENSION_COUNT]) {
+fn assert_single_decode(
+    input: &[u8],
+    exact: [usize; DIMENSION_COUNT],
+    limits: [usize; DIMENSION_COUNT],
+) {
     let fits = exact.iter().zip(limits).all(|(used, limit)| *used <= limit);
     let mut decoder = JsonDecoder::with_limits(limits_from(limits));
     let result = decoder.decode_utf8::<IgnoredAny>(input);
-    assert_eq!(result.is_ok(), fits, "exact usage {exact:?}, limits {limits:?}");
+    assert_eq!(
+        result.is_ok(),
+        fits,
+        "exact usage {exact:?}, limits {limits:?}"
+    );
     if fits {
-        assert_eq!(decoder.session().input_budget().unwrap().used(), exact[INPUT]);
-        assert_eq!(decoder.session().value_budget().used_nodes(), Some(exact[NODES]));
+        assert_eq!(
+            decoder.session().input_budget().unwrap().used(),
+            exact[INPUT]
+        );
+        assert_eq!(
+            decoder.session().value_budget().used_nodes(),
+            Some(exact[NODES])
+        );
         assert_eq!(
             decoder.session().value_budget().used_payload_bytes(),
             Some(exact[PAYLOAD_BYTES])
@@ -328,10 +453,16 @@ fn assert_single_decode(input: &[u8], exact: [usize; DIMENSION_COUNT], limits: [
     if dimension == INPUT {
         assert_eq!(decoder.session().input_budget().unwrap().used(), 0);
     } else {
-        assert_eq!(decoder.session().input_budget().unwrap().used(), exact[INPUT]);
+        assert_eq!(
+            decoder.session().input_budget().unwrap().used(),
+            exact[INPUT]
+        );
     }
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
-    assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(0));
+    assert_eq!(
+        decoder.session().value_budget().used_payload_bytes(),
+        Some(0)
+    );
 }
 
 fn resource_for(dimension: usize) -> &'static JsonResource {

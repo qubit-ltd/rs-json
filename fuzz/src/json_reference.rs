@@ -33,10 +33,47 @@ const MAX_REFERENCE_CONTAINER_DEPTH: usize = 127;
 /// Returns a serde_json error for invalid syntax, invalid strings or numbers,
 /// trailing input, or inputs beyond the reference parser's recursion limit.
 pub fn parse_literal_value(input: &[u8]) -> Result<Value, serde_json::Error> {
+    parse_literal_value_with_metrics(input).map(|(value, _)| value)
+}
+
+/// Source-event resource measurements collected before duplicate keys replace
+/// earlier members in the returned value tree.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LiteralSourceMetrics {
+    /// Maximum depth of any source value, including scalar values.
+    pub value_depth: usize,
+    /// Maximum number of simultaneously open source containers.
+    pub container_peak: usize,
+    /// Number of source values, counting replaced values.
+    pub nodes: usize,
+    /// Maximum number of source elements in one array.
+    pub sequence_items: usize,
+    /// Maximum number of source members in one object, including duplicates.
+    pub map_entries: usize,
+    /// Maximum decoded key byte length.
+    pub key_bytes: usize,
+    /// Maximum decoded string byte length.
+    pub string_bytes: usize,
+    /// Maximum original number-token byte length.
+    pub number_bytes: usize,
+    /// Sum of decoded key, string, and original number-token bytes.
+    pub payload_bytes: usize,
+}
+
+/// Parses a literal-key value and measures all source events before
+/// last-wins replacement.
+pub fn parse_literal_value_with_metrics(
+    input: &[u8],
+) -> Result<(Value, LiteralSourceMetrics), serde_json::Error> {
+    let mut metrics = LiteralSourceMetrics::default();
     let mut parser = serde_json::Deserializer::from_slice(input);
-    let value = LiteralValueSeed { container_depth: 0 }.deserialize(&mut parser)?;
+    let value = LiteralValueSeed {
+        container_depth: 0,
+        metrics: &mut metrics,
+    }
+    .deserialize(&mut parser)?;
     parser.end()?;
-    Ok(value)
+    Ok((value, metrics))
 }
 
 /// Serializes and reparses a value while treating every object key literally.
@@ -47,29 +84,39 @@ pub fn roundtrip_literal_value(value: &Value) -> Result<Value, serde_json::Error
 
 /// Parses one raw value while preserving the distinction between numbers and
 /// objects that use serde_json's private protocol-looking keys.
-struct LiteralValueSeed {
+struct LiteralValueSeed<'metrics> {
     container_depth: usize,
+    metrics: &'metrics mut LiteralSourceMetrics,
 }
 
-impl<'de> DeserializeSeed<'de> for LiteralValueSeed {
+impl<'de> DeserializeSeed<'de> for LiteralValueSeed<'_> {
     type Value = Value;
 
     fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        self.metrics.nodes += 1;
+        self.metrics.value_depth = self.metrics.value_depth.max(self.container_depth + 1);
         let raw = Box::<RawValue>::deserialize(deserializer)?;
         let text = raw.get().trim();
         let first = text.as_bytes().first().copied();
         if first.is_some_and(|byte| matches!(byte, b'-' | b'0'..=b'9')) {
-            return serde_json::from_str::<Number>(text)
-                .map(Value::Number)
-                .map_err(D::Error::custom);
+            let number = serde_json::from_str::<Number>(text).map_err(D::Error::custom)?;
+            let bytes = text.len();
+            self.metrics.number_bytes = self.metrics.number_bytes.max(bytes);
+            self.metrics.payload_bytes += bytes;
+            return Ok(Value::Number(number));
         }
-        if matches!(first, Some(b'[' | b'{')) && self.container_depth >= MAX_REFERENCE_CONTAINER_DEPTH {
-            return Err(D::Error::custom("literal reference container depth exceeded"));
+        if matches!(first, Some(b'[' | b'{'))
+            && self.container_depth >= MAX_REFERENCE_CONTAINER_DEPTH
+        {
+            return Err(D::Error::custom(
+                "literal reference container depth exceeded",
+            ));
         }
         let mut parser = serde_json::Deserializer::from_str(text);
         let value = parser
             .deserialize_any(LiteralValueVisitor {
                 container_depth: self.container_depth,
+                metrics: self.metrics,
             })
             .map_err(D::Error::custom)?;
         parser.end().map_err(D::Error::custom)?;
@@ -78,11 +125,12 @@ impl<'de> DeserializeSeed<'de> for LiteralValueSeed {
 }
 
 /// Builds a Value tree without treating any object key as a protocol token.
-struct LiteralValueVisitor {
+struct LiteralValueVisitor<'metrics> {
     container_depth: usize,
+    metrics: &'metrics mut LiteralSourceMetrics,
 }
 
-impl<'de> Visitor<'de> for LiteralValueVisitor {
+impl<'de> Visitor<'de> for LiteralValueVisitor<'_> {
     type Value = Value;
 
     /// Describes the accepted wire value in parser errors.
@@ -119,26 +167,38 @@ impl<'de> Visitor<'de> for LiteralValueVisitor {
 
     /// Copies strings whose escapes and Unicode were checked by the parser.
     fn visit_str<E: Error>(self, value: &str) -> Result<Value, E> {
+        self.metrics.string_bytes = self.metrics.string_bytes.max(value.len());
+        self.metrics.payload_bytes += value.len();
         Ok(Value::String(value.to_owned()))
     }
 
     /// Recursively parses array elements using the literal-key visitor.
     fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Value, A::Error> {
+        self.metrics.container_peak = self.metrics.container_peak.max(self.container_depth + 1);
         let mut values = Vec::new();
         while let Some(value) = sequence.next_element_seed(LiteralValueSeed {
             container_depth: self.container_depth + 1,
+            metrics: self.metrics,
         })? {
             values.push(value);
+            self.metrics.sequence_items = self.metrics.sequence_items.max(values.len());
         }
         Ok(Value::Array(values))
     }
 
     /// Preserves every object key, including private protocol-looking strings.
     fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> Result<Value, A::Error> {
+        self.metrics.container_peak = self.metrics.container_peak.max(self.container_depth + 1);
         let mut values = Map::new();
+        let mut entry_count = 0;
         while let Some(key) = object.next_key::<String>()? {
+            entry_count += 1;
+            self.metrics.map_entries = self.metrics.map_entries.max(entry_count);
+            self.metrics.key_bytes = self.metrics.key_bytes.max(key.len());
+            self.metrics.payload_bytes += key.len();
             let value = object.next_value_seed(LiteralValueSeed {
                 container_depth: self.container_depth + 1,
+                metrics: self.metrics,
             })?;
             values.insert(key, value);
         }
