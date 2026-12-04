@@ -43,6 +43,13 @@ use crate::value::SafeJsonValue;
 /// * `R` - Resource identity type tracked by the session.
 /// * `Q` - Quantity type used for resource limits and accounting.
 ///
+/// The ordinary protected-value methods `decode_value_str`,
+/// `decode_value_utf8`, and `decode_value_input` reject duplicate keys.
+/// `decode_unique_*` methods also require unique keys, but deserialize an
+/// owned target from an intermediate tree. The two
+/// `decode_value_last_wins_utf8*` methods instead keep the last value for each
+/// decoded key.
+///
 /// # Examples
 ///
 /// ```
@@ -186,9 +193,10 @@ where
     ///
     /// The cap counts simultaneously open arrays and objects, including a
     /// container root. It is independent of the root-inclusive structural
-    /// `max_depth` budget. After the cap is exceeded, scanning continues so
-    /// later syntax or budget errors can take precedence. If the cap is the
-    /// final error, `materialization_error_reason()` returns
+    /// `max_depth` budget, which is checked during lexical admission. The
+    /// container cap is finalized after scanning, so syntax, number, or
+    /// admission-budget errors found by that scan take precedence. If the cap
+    /// is the final error, `materialization_error_reason()` returns
     /// `ContainerLimit { limit }` while the coarse error kind remains
     /// `Deserialize`.
     ///

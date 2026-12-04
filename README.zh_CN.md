@@ -187,15 +187,17 @@ JSON 语法和 Serde 兼容性，并允许调用方限制原始及规范化输�
 
 ### 选择重复键行为
 
-受保护值树需要拒绝重复对象键时，使用 `decode_value_str` 或
-`decode_value_utf8`。需要拥有型 typed 结果拒绝重复键，并在 feature 统一时保留原生数字
+受保护的 `SafeJsonValue` 树需要拒绝重复对象键时，使用 `decode_value_str`、
+`decode_value_utf8` 或 `decode_value_input`。这是三个普通拥有型值入口，不经过 typed 唯一键中间树路径。
+需要拥有型 typed 结果拒绝重复键，并在 feature 统一时保留原生数字
 Serde 事件时，使用 `decode_unique_str`、`decode_unique_utf8` 或
 `decode_unique_seed_utf8`。需要以 last-wins 方式物化为 `SafeJsonValue` 时，两个入口是
 `decode_value_last_wins_utf8` 和
 `decode_value_last_wins_utf8_with_container_limit`。它们在 JSON 反转义后匹配键，并用后值替换前值；
 所有源成员都会计入值预算。启用 `preserve_order` 后，替换会保留该键首次插入的位置。值用量仅在
 成功后提交；失败后已接受的原始输入计费仍保留。带容器限制的入口另有同时打开容器上限；
-`max_depth` 仍是结构深度预算。最终返回的容器上限错误 kind 为 `Deserialize`，并可通过
+`max_depth` 在准入期间检查，容器上限则在完整扫描后判定；深度或其他准入预算错误、以及后续语法错误
+会优先返回。最终返回的容器上限错误 kind 为 `Deserialize`，并可通过
 `materialization_error_reason()` 读取 `ContainerLimit { limit }`。详见[重复对象键](doc/user_guide.zh_CN.md#重复对象键)。
 
 ### 核心类型与接口形状
@@ -318,9 +320,11 @@ JCS 编码中，`Budget` 表示值或输出限制拒绝了操作；`WorkingMemor
 
 `--all-features` 覆盖根 crate 自身声明的 feature。兼容矩阵会以根 crate 测试验证
 `serde_json 1.0.135` 基线和可解析到的最新版本，各运行 `jcs`、`serde_json/arbitrary_precision`、
-`serde_json/preserve_order` 的八种组合。`1.0.135` 是由 API 边界证据确定的最低兼容版本：
-`serde_json::Map::into_values()` 从该版本开始提供。manifest 要求 serde_json 1.0.135 或兼容的后续
-1.x 版本。若现有锁文件需要更新，请先运行 `cargo update -p serde_json`，再执行 locked 检查；若显式版本约束不兼容，须先放宽该约束。最低版本不要求启用 `arbitrary_precision` 或 `preserve_order`。
+`serde_json/preserve_order` 的八种组合。最低基线 `1.0.135` 提供所需的 `float_roundtrip`、`raw_value` 和
+`unbounded_depth` feature。crate 通过稳定的迭代器接口消费 map 成员。manifest 要求
+serde_json 1.0.135 或兼容的后续 1.x 版本。若现有锁文件需要更新，请先运行
+`cargo update -p serde_json`，再执行 locked 检查；若显式版本约束不兼容，须先放宽该约束。最低版本不要求启用
+`arbitrary_precision` 或 `preserve_order`。
 
 ```bash
 # 使用默认 feature 运行单元测试和公开行为集成测试

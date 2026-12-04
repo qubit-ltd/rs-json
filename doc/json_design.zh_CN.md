@@ -30,6 +30,13 @@ src/
 泛化的 `JsonDecodeEngine<'budget, R, Q>`。共享核心统一负责 session、lexical admission、数字契约、
 顶层类型检查、Serde 物化和 transaction 提交边界；各 facade 选择适用的输入规则与公开入口形态。
 
+普通受保护值入口 `JsonDecoder::decode_value_str`、`decode_value_utf8` 和
+`decode_value_input` 返回 `SafeJsonValue` 并拒绝重复对象键。独立的
+`decode_unique_str`、`decode_unique_utf8` 和 `decode_unique_seed_utf8` 同样拒绝重复键，
+但会通过中间树构造拥有型 typed 目标，以便在 `arbitrary_precision` feature 统一后仍提供原生数字
+Serde 事件。last-wins 只可通过 `decode_value_last_wins_utf8` 和
+`decode_value_last_wins_utf8_with_container_limit` 使用。
+
 ### 拥有型 last-wins 解码
 
 `JsonDecoder::decode_value_last_wins_utf8` 在一次词法扫描中构造受保护的
@@ -40,7 +47,8 @@ src/
 
 扫描器会把每个源成员计入值限制，包括后来被替换的值。值用量只在完整成功后提交；已接受的原始输入
 用量单独计费，后续语法、预算或物化失败不会撤销。可选容器上限独立于包含根值的结构深度
-`max_depth`：超过上限时记录首个超限容器位置，但继续扫描，因此后续语法或预算错误可以优先返回。
+`max_depth`：`max_depth` 在词法准入阶段检查，`max_containers` 则在完整扫描后检查。结构深度或其他准入
+预算错误可优先于容器上限；容器超限后，后续语法错误也可优先返回。上限记录首个超限容器的起始字节。
 若最终返回 `ContainerLimit { limit }`，普通错误 kind 仍为 `Deserialize`，
 `JsonDecodeError::materialization_error_reason()` 可读取结构化原因。
 
@@ -162,8 +170,9 @@ seed）。该路径先执行普通严格词法准入，并暂存源文档的 val
 涵盖唯一键与受限 last-wins 构造：`DuplicateKey`、`ContainerLimit { limit }` 或防御性的 `InvalidNumber`。历史 `DepthLimit { limit }` 原因因源码兼容而保留，
 但共享 builder 当前不会产生它。其他解码失败返回 `None`。
 原因不受 `DiagnosticPolicy` 影响、不含输入文本，并会由 `Clone` 保留。调用 `into_source()` 前应先读取原因；
-`JsonDecodeErrorSource` 及其公开变体保持不变，因此现有粗粒度错误映射无需迁移。构造错误坐标仍按
-UTF-8 字节计列，列号从 1 开始，只有 LF 会开始新行。
+`JsonDecodeErrorSource` 及其公开变体保持不变，因此现有粗粒度错误映射无需迁移。普通目标反序列化坐标沿用
+Serde 后端的行列约定。词法语法错误的列按 UTF-8 字符计数；重复键与容器上限物化坐标指向问题键或容器
+起始处，列按字节计数且从 1 开始，仅 LF 开始新行。
 
 `JsonEncoder` 持有一个 `JsonEncodeSession`，提供 `to_vec`、`write_buffered` 和
 `write_incremental`。buffered 写入在完整字节序列可用后才写入目标；incremental 写入可在失败
@@ -206,8 +215,9 @@ JCS Value 构造复用共享 builder，没有独立固定容器上限；包含�
 当前 builder 不会产生该变体。`decode_input` 沿用读取到 EOF 并缓冲完整文档的流程，有限输入上限允许一个不计费的探测字节。
 预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。根 crate 兼容矩阵以
 `serde_json 1.0.135` 和可解析到的最新版本运行 `jcs`、`arbitrary_precision`、`preserve_order`
-的八种组合，测试对象是当前 crate 自身。最低基线 `1.0.135` 由 API 边界确定：
-`serde_json::Map::into_values()` 从此版本开始提供。manifest 要求 serde_json 1.0.135 或兼容的后续
+的八种组合，测试对象是当前 crate 自身。兼容基线 `1.0.135` 提供所需的
+`float_roundtrip`、`raw_value` 和 `unbounded_depth` feature；crate 通过稳定的迭代器接口消费 map 成员。
+manifest 要求 serde_json 1.0.135 或兼容的后续
 1.x 版本。若现有锁文件需要更新，请先运行 `cargo update -p serde_json`，再执行 locked 检查；若显式版本约束不兼容，须先放宽该约束。使用最低版本不需要启用 `arbitrary_precision` 或 `preserve_order`。
 
 `JsonValueEncoder` 使用同一个 RawValue 物化器，因此真正的 `serde_json::value::RawValue` payload 也遵循同一配置深度契约。

@@ -56,7 +56,7 @@ where
 {
     /// Policy controlling input-derived source retention.
     diagnostic_policy: DiagnosticPolicy,
-    /// Safe reason for a unique-key intermediate-tree construction failure.
+    /// Safe reason for unique-key or bounded last-wins value materialization.
     materialization_reason: Option<JsonMaterializationErrorReason>,
     /// Mutually exclusive structured failure.
     failure: JsonDecodeErrorSource<R, Q>,
@@ -321,7 +321,8 @@ where
     /// # Parameters
     ///
     /// * `source` - Fixed deserialization diagnostic retained under detailed
-    ///   diagnostics.
+    ///   diagnostics; its text should not include input-derived values.
+    /// * `reason` - Safe structured reason for the materialization failure.
     /// * `raw_input_bytes` - Original input length in bytes.
     /// * `line` - One-based line containing the rejected token.
     /// * `column` - One-based byte column of the rejected token.
@@ -548,8 +549,8 @@ where
     ///
     /// Invalid-JSON coordinates come from the lexical scanner. Deserialize
     /// coordinates preserve `serde_json`'s one-based line values, including
-    /// unique-key materialization errors. For a deserialize error, a backend
-    /// line of zero is reported as `None`.
+    /// unique-key and bounded last-wins materialization errors. For a
+    /// deserialize error, a backend line of zero is reported as `None`.
     ///
     /// # Returns
     ///
@@ -566,10 +567,10 @@ where
     /// Returns the one-based error column when available.
     ///
     /// Invalid-JSON columns count UTF-8 characters, while deserialize columns
-    /// preserve `serde_json`'s byte-based column. Unique-key materialization
-    /// columns count bytes before the offending token, with only LF starting a
-    /// new line. For a deserialize error, a backend column of zero is reported
-    /// as `None`.
+    /// preserve the Serde backend's column convention. Unique-key and bounded
+    /// last-wins materialization columns count bytes before the offending
+    /// token, with only LF starting a new line. For a deserialize error, a
+    /// backend column of zero is reported as `None`.
     ///
     /// # Returns
     ///
