@@ -82,6 +82,18 @@ class JsonFeatureMatrixTests(unittest.TestCase):
             self.assertFalse((destination / ".git").exists())
             self.assertFalse((destination / "target").exists())
 
+    def test_cargo_target_dir_prefers_inherited_path_with_temp_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            temp_root = Path(temporary) / "matrix"
+            configured = Path(temporary) / "shared-target"
+
+            with patch.dict(matrix.os.environ, {"CARGO_TARGET_DIR": str(configured)}):
+                self.assertEqual(matrix.cargo_target_dir(temp_root), configured)
+
+            with patch.dict(matrix.os.environ):
+                matrix.os.environ.pop("CARGO_TARGET_DIR", None)
+                self.assertEqual(matrix.cargo_target_dir(temp_root), temp_root / "target")
+
     def test_two_cases_run_root_manifest_and_all_eight_feature_sets(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"

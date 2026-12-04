@@ -179,6 +179,11 @@ def run_case(case: str, project_root: Path, temp_root: Path, target_dir: Path) -
             run(command, env=environment)
 
 
+def cargo_target_dir(temp_root: Path) -> Path:
+    configured = os.environ.get("CARGO_TARGET_DIR")
+    return Path(configured) if configured else temp_root / "target"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=("minimum", "latest", "all"), default="all")
@@ -188,7 +193,7 @@ def main() -> None:
     cases = ("minimum", "latest") if arguments.case == "all" else (arguments.case,)
     with tempfile.TemporaryDirectory(prefix="qubit-json-feature-matrix-") as temporary:
         temp_root = Path(temporary)
-        target_dir = temp_root / "target"
+        target_dir = cargo_target_dir(temp_root)
         for case in cases:
             run_case(case, project_root, temp_root, target_dir)
 
