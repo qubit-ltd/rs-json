@@ -249,6 +249,16 @@ impl Drop for SafeJsonValue {
 /// * `root` - Root value whose descendants must be destroyed without recursive
 ///   container drops.
 pub(super) fn drop_tree(root: &mut Value) {
+    let is_shallow = match root {
+        Value::Array(values) => values.is_empty(),
+        Value::Object(values) => values.is_empty(),
+        _ => true,
+    };
+    if is_shallow {
+        drop(std::mem::replace(root, Value::Null));
+        return;
+    }
+
     let mut pending = Vec::new();
     if !try_reserve_drop_work(&mut pending, 1) {
         drop_tree_slow(root);
@@ -299,6 +309,8 @@ pub(super) fn drop_tree(root: &mut Value) {
 /// `true` if the requested capacity is available; otherwise, `false`.
 fn try_reserve_drop_work(pending: &mut Vec<Value>, additional: usize) -> bool {
     #[cfg(test)]
+    DROP_RESERVE_CALLS.with(|calls| calls.set(calls.get() + 1));
+    #[cfg(test)]
     if FAIL_DROP_RESERVE_AFTER.with(|remaining| match remaining.get() {
         Some(0) => {
             remaining.set(None);
@@ -319,6 +331,7 @@ fn try_reserve_drop_work(pending: &mut Vec<Value>, additional: usize) -> bool {
 thread_local! {
     static COPY_FROM_CALLS: Cell<usize> = const { Cell::new(0) };
     static FAIL_DROP_RESERVE_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
+    static DROP_RESERVE_CALLS: Cell<usize> = const { Cell::new(0) };
     static PANIC_AFTER_INSERT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
@@ -334,6 +347,10 @@ impl SafeJsonValue {
 
     pub(crate) fn assert_drop_reserve_failure_consumed_for_test() {
         assert!(FAIL_DROP_RESERVE_AFTER.with(Cell::get).is_none());
+    }
+
+    pub(crate) fn take_drop_reserve_calls_for_test() -> usize {
+        DROP_RESERVE_CALLS.with(|calls| calls.replace(0))
     }
 
     pub(crate) fn panic_after_guarded_inserts_for_test(count: usize) {
@@ -395,5 +412,54 @@ fn drop_tree_slow(root: &mut Value) {
         if root.is_null() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SafeJsonValue;
+    use super::drop_tree;
+    use serde_json::Map;
+    use serde_json::Value;
+
+    #[test]
+    fn test_shallow_drop_skips_work_stack_and_nulls_root() {
+        let shallow_values = [
+            Value::Null,
+            Value::Bool(false),
+            Value::from(7),
+            Value::String(String::from("short")),
+            Value::Array(Vec::new()),
+            Value::Object(Map::new()),
+        ];
+
+        for mut root in shallow_values {
+            SafeJsonValue::take_drop_reserve_calls_for_test();
+            drop_tree(&mut root);
+            assert!(
+                root.is_null(),
+                "shallow cleanup must leave a null root slot"
+            );
+            assert_eq!(
+                SafeJsonValue::take_drop_reserve_calls_for_test(),
+                0,
+                "scalar and empty-container cleanup must not reserve work-stack storage"
+            );
+        }
+    }
+
+    #[test]
+    fn test_nonempty_tree_drop_keeps_iterative_work_stack() {
+        let mut root = serde_json::json!([{"nested": [true, null]}]);
+        drop_tree(&mut root);
+
+        assert!(
+            root.is_null(),
+            "iterative cleanup must leave a null root slot"
+        );
+        assert!(
+            SafeJsonValue::take_drop_reserve_calls_for_test() > 0,
+            "nonempty trees must retain the iterative work-stack path"
+        );
     }
 }
