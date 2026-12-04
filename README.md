@@ -17,11 +17,11 @@ cleanup of JSON embedded in external text.
 
 ## Installation
 
-For the `0.12` version described by this checkout:
+For the `0.13` version described by this checkout:
 
 ```toml
 [dependencies]
-qubit-json = "0.12"
+qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -30,7 +30,7 @@ Local checkout:
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", path = "../rs-json" }
+qubit-json = { version = "0.13", path = "../rs-json" }
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -41,7 +41,7 @@ derived application types.
 To enable RFC 8785 canonical output, opt into the feature explicitly:
 
 ```toml
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 ```
 
 ## Quick start: decode an already aggregated, size-limited HTTP body
@@ -136,7 +136,7 @@ and pass an already constructed `serde_json::Value` to `JcsEncoder`:
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 ```
 
 ```rust,ignore

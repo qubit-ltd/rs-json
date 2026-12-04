@@ -14,11 +14,11 @@
 
 ## 安装
 
-本 checkout 对应的 `0.12` 版本：
+本 checkout 对应的 `0.13` 版本：
 
 ```toml
 [dependencies]
-qubit-json = "0.12"
+qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -27,7 +27,7 @@ serde_json = "1.0.135"
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", path = "../rs-json" }
+qubit-json = { version = "0.13", path = "../rs-json" }
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -38,7 +38,7 @@ serde_json = "1.0.135"
 要生成符合 RFC 8785 的规范化字节，请显式开启 `jcs` feature：
 
 ```toml
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 ```
 
 ## 快速开始：解码已聚合且受大小限制的 HTTP body
@@ -118,7 +118,7 @@ owner 负责保护解码树的析构，但不能代替应用在 HTTP body 聚合
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 ```
 
 ```rust,ignore

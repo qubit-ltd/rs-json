@@ -1,6 +1,6 @@
 # Qubit JSON user guide
 
-This guide targets Rust 1.94+ applications using `qubit-json` 0.12. It is for
+This guide targets Rust 1.94+ applications using `qubit-json` 0.13. It is for
 services, configuration readers, and data pipelines that must admit JSON under
 caller-owned resource limits while keeping Serde's data model. It does not
 replace `serde_json` or impose application schemas.
@@ -60,7 +60,7 @@ while developing against unpublished changes:
 
 ```toml
 [dependencies]
-qubit-json = "0.12"
+qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -75,7 +75,7 @@ crate's [documentation example module](../src/documentation_examples.rs). Run
 the default examples from the repository root with `cargo test --locked --doc`.
 JCS examples use `rust,ignore` fences because they require an optional dependency
 feature; the dependency declaration enables it with
-`qubit-json = { version = "0.12", features = ["jcs"] }`. Run those examples
+`qubit-json = { version = "0.13", features = ["jcs"] }`. Run those examples
 explicitly with `cargo test --locked --doc --features jcs -- --include-ignored`.
 The external-consumer fixture verifies the same examples without declaring a
 consumer-local feature:
@@ -257,7 +257,7 @@ Enable the optional `jcs` feature and give `JcsEncoder` a constructed
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 serde_json = "1.0.135"
 ```
 

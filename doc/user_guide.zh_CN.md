@@ -1,6 +1,6 @@
 # Qubit JSON 用户手册
 
-本手册面向使用 `qubit-json` 0.12、Rust 1.94+ 的服务、配置读取器和数据管道。它说明如何在
+本手册面向使用 `qubit-json` 0.13、Rust 1.94+ 的服务、配置读取器和数据管道。它说明如何在
 调用方预算约束下准入 JSON，同时保留 Serde 数据模型；它不替代 `serde_json`，也不负责应用
 数据模式。
 
@@ -44,7 +44,7 @@
 
 ```toml
 [dependencies]
-qubit-json = "0.12"
+qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -57,7 +57,7 @@ serde_json = "1.0.135"
 本手册及两份 README 的 Rust 示例由根 crate 的[文档示例模块](../src/documentation_examples.rs)
 统一收录。普通示例可在仓库根目录运行 `cargo test --locked --doc`。
 JCS 示例使用 `rust,ignore` 围栏，因为它们依赖可选 feature；由依赖声明
-`qubit-json = { version = "0.12", features = ["jcs"] }` 启用。显式运行这些示例：
+`qubit-json = { version = "0.13", features = ["jcs"] }` 启用。显式运行这些示例：
 `cargo test --locked --doc --features jcs -- --include-ignored`。外部消费者 fixture
 也会验证同一批示例，且无需消费者自行声明同名 feature：
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`。
@@ -207,7 +207,7 @@ Ok::<(), Box<dyn std::error::Error>>(())
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 serde_json = "1.0.135"
 ```
 
