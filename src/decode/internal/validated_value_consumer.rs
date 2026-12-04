@@ -109,33 +109,6 @@ impl<F, E> ValidatedValueConsumer<F, E> {
         self.builder.finish_guarded()
     }
 
-    /// Checks raw encoded string content bytes, excluding surrounding quotes.
-    ///
-    /// # Parameters
-    ///
-    /// - `token_len` is the encoded token length, including its quotes.
-    /// - `offset` is the source byte offset of the token.
-    ///
-    /// # Errors
-    ///
-    /// Returns a limit error when the encoded content exceeds the configured
-    /// maximum.
-    fn check_encoded_limit(&self, token_len: usize, offset: usize) -> Result<(), ValidatedConsumerError<E>> {
-        let Some(maximum) = self.options.max_encoded_string_bytes() else {
-            return Ok(());
-        };
-        let observed = token_len.saturating_sub(2);
-        if observed > maximum {
-            return Err(ValidatedConsumerError::Limit {
-                limit: JsonValidatedLimit::EncodedStringBytes,
-                maximum,
-                observed,
-                offset,
-            });
-        }
-        Ok(())
-    }
-
     /// Completes one scalar or container and advances/pops its parent path
     /// state.
     fn complete_value(&mut self) {
@@ -195,6 +168,7 @@ where
                 offset,
             });
         }
+        debug_assert!(self.track_path || self.path.is_empty());
         Ok(())
     }
 
@@ -221,6 +195,7 @@ where
                 offset,
             });
         }
+        debug_assert!(self.track_path || self.path.is_empty());
         Ok(())
     }
 
@@ -238,6 +213,7 @@ where
     fn before_number(&mut self, token: &'input str, offset: usize) -> Result<(), Self::Error> {
         self.next_number_policy = (self.policy)(&self.path, JsonNumberToken::from_validated(token, offset))
             .map_err(|source| ValidatedConsumerError::Policy { source, offset })?;
+        debug_assert!(self.track_path || self.path.is_empty());
         Ok(())
     }
 
@@ -271,7 +247,6 @@ where
                 self.complete_value();
             }
             JsonLexicalEvent::Key { token, offset } => {
-                self.check_encoded_limit(token.len(), offset)?;
                 let key = from_slice::<String>(token).expect("scanner admitted valid key token");
                 let path_key = self.track_path.then(|| key.clone());
                 self.builder.try_accept_decoded_key(key, offset).map_err(|source| {
@@ -285,7 +260,6 @@ where
                 }
             }
             JsonLexicalEvent::String { token, offset } => {
-                self.check_encoded_limit(token.len(), offset)?;
                 self.builder
                     .try_accept(JsonLexicalEvent::String { token, offset })
                     .map_err(|source| ValidatedConsumerError::Materialization {
@@ -332,6 +306,7 @@ where
                 self.complete_value();
             }
         }
+        debug_assert!(self.track_path || self.path.is_empty());
         Ok(())
     }
 }

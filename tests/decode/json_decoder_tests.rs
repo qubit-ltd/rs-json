@@ -24,6 +24,7 @@ use qubit_json::decode::JsonDecodeErrorKind;
 use qubit_json::decode::JsonDecodeErrorSource;
 use qubit_json::decode::JsonDecodeStage;
 use qubit_json::decode::JsonDecoder;
+use qubit_json::decode::JsonMaterializationErrorReason;
 use qubit_json::decode::JsonNumberPolicy;
 use qubit_json::decode::JsonPathSegment;
 use qubit_json::decode::JsonSyntaxErrorReason;
@@ -52,6 +53,100 @@ fn test_decode_value_last_wins_keeps_literal_keys_and_last_values() {
         .decode_value_utf8(input)
         .expect_err("the existing entry point must continue rejecting duplicates");
     assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+}
+
+#[test]
+fn test_number_delimiter_syntax_precedes_owned_materialization_failures() {
+    for input in [
+        b"1e400x".as_slice(),
+        b"18446744073709551616x".as_slice(),
+        b"[1x]".as_slice(),
+    ] {
+        let mut decoder = JsonDecoder::unlimited();
+        let error = decoder
+            .decode_value_utf8(input)
+            .expect_err("an invalid number delimiter must fail lexical admission");
+        assert_eq!(
+            error.syntax_error().unwrap().reason(),
+            JsonSyntaxErrorReason::InvalidNumber
+        );
+
+        let mut decoder = JsonDecoder::unlimited();
+        let error = decoder
+            .decode_value_last_wins_utf8(input)
+            .expect_err("last-wins must report malformed numeric syntax before number range");
+        assert_eq!(
+            error.syntax_error().unwrap().reason(),
+            JsonSyntaxErrorReason::InvalidNumber
+        );
+
+        let mut decoder = JsonDecoder::unlimited();
+        let error = decoder
+            .decode_value_last_wins_utf8_with_container_limit(input, 8)
+            .expect_err("bounded last-wins must report malformed numeric syntax first");
+        assert_eq!(
+            error.syntax_error().unwrap().reason(),
+            JsonSyntaxErrorReason::InvalidNumber
+        );
+    }
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_value_utf8(br#"{"n":18446744073709551616x}"#)
+        .expect_err("an object member's illegal number suffix must be a syntax error");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        JsonSyntaxErrorReason::InvalidNumber
+    );
+}
+
+#[test]
+fn test_number_delimiter_precedence_is_stable_across_decode_entry_points() {
+    let input = "1e400x";
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_value_str(input)
+        .expect_err("owned string decoding must reject the illegal number suffix");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        JsonSyntaxErrorReason::InvalidNumber
+    );
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_value_input(&mut std::io::Cursor::new(input.as_bytes()))
+        .expect_err("owned input decoding must reject the illegal number suffix");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        JsonSyntaxErrorReason::InvalidNumber
+    );
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_str::<Value>(input)
+        .expect_err("typed decoding must reject the illegal number suffix");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        JsonSyntaxErrorReason::InvalidNumber
+    );
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .validate_str(input)
+        .expect_err("validation must reject the illegal number suffix");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        JsonSyntaxErrorReason::InvalidNumber
+    );
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_unique_str::<Value>(input)
+        .expect_err("unique decoding must reject the illegal number suffix");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        JsonSyntaxErrorReason::InvalidNumber
+    );
 }
 
 #[test]
@@ -99,6 +194,52 @@ fn test_last_wins_container_limit_counts_open_containers_and_reports_byte_positi
         .expect_err("the 129th simultaneously open container must exceed the limit");
     assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
     assert_eq!((error.line(), error.column()), (Some(1), Some(129)));
+    assert_eq!(error.stage(), JsonDecodeStage::Deserialize);
+    assert_eq!(
+        error.materialization_error_reason(),
+        Some(JsonMaterializationErrorReason::ContainerLimit { limit: 128 })
+    );
+    let cloned = error.clone();
+    assert_eq!(
+        cloned.materialization_error_reason(),
+        error.materialization_error_reason()
+    );
+    assert!(matches!(
+        cloned.into_source(),
+        JsonDecodeErrorSource::Deserialize {
+            raw_input_bytes,
+            normalized_input_bytes: None,
+            line: 1,
+            column: 129,
+            ..
+        } if raw_input_bytes == arrays_129.len()
+    ));
+
+    let sensitive_input = br#"{"private":"do-not-disclose","nested":[]}"#;
+    let redacted = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8_with_container_limit(sensitive_input, 1)
+        .expect_err("the default redacted policy must return the container reason");
+    assert_eq!(redacted.diagnostic_policy(), DiagnosticPolicy::Redacted);
+    assert_eq!(
+        redacted.materialization_error_reason(),
+        Some(JsonMaterializationErrorReason::ContainerLimit { limit: 1 })
+    );
+    assert!(!redacted.to_string().contains("do-not-disclose"));
+
+    let detailed = JsonDecoder::unlimited()
+        .with_diagnostic_policy(DiagnosticPolicy::Detailed)
+        .decode_value_last_wins_utf8_with_container_limit(sensitive_input, 1)
+        .expect_err("detailed diagnostics must retain the safe container reason");
+    assert_eq!(detailed.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(detailed.stage(), JsonDecodeStage::Deserialize);
+    assert_eq!(
+        detailed.materialization_error_reason(),
+        Some(JsonMaterializationErrorReason::ContainerLimit { limit: 1 })
+    );
+    assert_eq!((detailed.line(), detailed.column()), (Some(1), Some(39)));
+    assert!(!detailed.to_string().contains("do-not-disclose"));
+    let source = std::error::Error::source(&detailed).expect("detailed policy retains the safe source");
+    assert!(!source.to_string().contains("do-not-disclose"));
 
     let objects_128 = format!("{}null{}", r#"{"x":"#.repeat(128), "}".repeat(128));
     assert!(
@@ -128,6 +269,10 @@ fn test_last_wins_container_limit_counts_open_containers_and_reports_byte_positi
         .decode_value_last_wins_utf8_with_container_limit(multiline.as_bytes(), 1)
         .expect_err("the nested array exceeds the root object limit");
     assert_eq!((error.line(), error.column()), (Some(2), Some(10)));
+    assert_eq!(
+        error.materialization_error_reason(),
+        Some(JsonMaterializationErrorReason::ContainerLimit { limit: 1 })
+    );
 
     assert!(
         JsonDecoder::unlimited()
@@ -169,12 +314,14 @@ fn test_last_wins_container_limit_defers_to_lexical_and_structure_errors() {
         .decode_value_last_wins_utf8_with_container_limit(b"[[]]", 0)
         .expect_err("configured structure limits must retain precedence");
     assert_eq!(structure.kind(), JsonDecodeErrorKind::Budget);
+    assert_eq!(structure.materialization_error_reason(), None);
 
     let limits = JsonDecodeLimits::<JsonResource, usize>::builder().max_nodes(1).build();
     let budget = JsonDecoder::new(JsonDecodeSession::from_limits(limits))
         .decode_value_last_wins_utf8_with_container_limit(b"[[0]]", 0)
         .expect_err("later lexical budget violations must still be scanned");
     assert_eq!(budget.kind(), JsonDecodeErrorKind::Budget);
+    assert_eq!(budget.materialization_error_reason(), None);
 }
 
 #[test]

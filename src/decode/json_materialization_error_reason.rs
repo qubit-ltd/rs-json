@@ -32,6 +32,12 @@ pub enum JsonMaterializationErrorReason {
         /// Maximum number of nested containers accepted during construction.
         limit: usize,
     },
+    /// The bounded last-wins builder encountered more simultaneously open
+    /// containers than configured.
+    ContainerLimit {
+        /// Maximum number of simultaneously open containers accepted.
+        limit: usize,
+    },
     /// An admitted number could not be represented by the intermediate tree.
     InvalidNumber,
 }

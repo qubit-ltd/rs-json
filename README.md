@@ -211,6 +211,24 @@ commit boundaries explicit through `qubit-budget` sessions and transactions.
 `qubit-json` owns JSON normalization, lexical validation, text codecs, value
 construction, and traversal.
 
+### Choose duplicate-key behavior
+
+Use `decode_value_str` or `decode_value_utf8` when a protected tree must reject
+duplicate object keys. Use `decode_unique_str`, `decode_unique_utf8`, or
+`decode_unique_seed_utf8` when a typed owned result must reject duplicates and
+preserve native numeric Serde events across feature unification. For last-wins
+materialization into `SafeJsonValue`, the two APIs are
+`decode_value_last_wins_utf8` and
+`decode_value_last_wins_utf8_with_container_limit`. They match keys after JSON
+unescaping, replace the earlier value, and count every source member against
+value limits. With `preserve_order`, replacement retains the key's first
+insertion position. Value usage commits only on success; accepted raw input
+charges remain consumed after a later failure. The container-limited form has an
+independent open-container cap; `max_depth` remains the structural depth
+budget. A returned cap failure has coarse kind `Deserialize` and exposes
+`ContainerLimit { limit }` through `materialization_error_reason()`. See the
+[duplicate object keys guide](doc/user_guide.md#duplicate-object-keys).
+
 ### Core types and API shapes
 
 The public API centers on codecs, owned documents, and tree visitors. In the
@@ -220,7 +238,7 @@ the arrows show successful input/output shapes; fallible operations return
 
 | Public API | Input → output | State and intended use |
 | --- | --- | --- |
-| `decode::JsonDecoder` | `&str` / `&[u8]` → `T` or `SafeJsonValue`; byte input → owned result | Retains a cumulative decode session and diagnostic policy. Use `decode_str` / `decode_utf8` for Serde targets, `decode_value_*` for a protected tree that rejects duplicate keys, or `validate_*` for validation only. |
+| `decode::JsonDecoder` | `&str` / `&[u8]` → `T` or `SafeJsonValue`; byte input → owned result | Retains a cumulative decode session and diagnostic policy. Use `decode_str` / `decode_utf8` for Serde targets, `decode_value_*` for a protected tree (the explicit `decode_value_last_wins_utf8*` methods keep the last duplicate), or `validate_*` for validation only. |
 | `decode::NormalizingJsonDecoder` | External text → `T`, or `prepare_*` → `NormalizedJsonDocument` | Applies an explicit `NormalizingJsonDecodePolicy` before strict decoding and retains a cumulative session. One-shot decoding requires `DeserializeOwned`. |
 | `decode::NormalizedJsonDocument<'input>` | Prepared document → normalized `&str` or later decoded `T` | Retains borrowed or owned text via `Cow<'input, str>`, plus original and normalized byte lengths. Use document-based decoding when results must borrow normalized text. |
 | `encode::JsonEncoder` | `&T: Serialize` → `Vec<u8>` or a byte output | Retains a cumulative encode session. Provides `to_vec`, `write_buffered`, and `write_incremental` for strict JSON output. |

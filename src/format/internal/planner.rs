@@ -463,7 +463,8 @@ mod tests {
             let mut session = JsonDecodeSession::from_limits(limits);
             let mut attempt = session.begin_value();
             let mut scanner = JsonLexicalScanner::new(attempt.value_transaction_mut(), false)
-                .with_number_model(JsonNumberModel::SyntaxOnly);
+                .with_number_model(JsonNumberModel::SyntaxOnly)
+                .with_delimiter_check_timing(crate::lexical::JsonLexicalDelimiterCheckTiming::Deferred);
             scanner
                 .scan_with_consumer(input, &mut planner)
                 .expect("valid array must scan");

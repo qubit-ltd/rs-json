@@ -960,6 +960,25 @@ belongs to the requested Serde target: `serde_json::Value` and
 reject duplicate known fields. Choose the target that expresses the document
 contract instead of assuming that `strict` includes key uniqueness.
 
+For a protected `SafeJsonValue` that should keep the final member instead, use
+`decode_value_last_wins_utf8`; use
+`decode_value_last_wins_utf8_with_container_limit` when an additional cap on
+simultaneously open arrays and objects is required. Both compare decoded keys: in
+`{"x":1,"\u0078":2}`, the second value replaces the first. Unicode is not
+normalized, and literal keys such as `$serde_json::private::Number` remain
+ordinary keys. With `preserve_order`, the replacement keeps the first insertion
+position. The scanner still checks every source member against map-entry, node,
+and related value limits, even when its value is later replaced; value-budget
+usage is staged and rolls back if decoding fails. Accepted original input bytes
+are accounted separately and remain charged after a later failure.
+
+The optional `max_containers` counts simultaneously open arrays and objects,
+including a container root; it is independent of root-inclusive structural
+`max_depth`. If the cap is crossed, scanning continues so later syntax or budget
+errors can win. When the cap is the returned failure, the coarse kind is
+`Deserialize` and `materialization_error_reason()` reports
+`ContainerLimit { limit }`.
+
 Use `decode_unique_str` with `DuplicateKeyRejectingJsonValue` when every
 object must have unique keys and numbers must survive `arbitrary_precision`
 feature unification:
@@ -1023,9 +1042,11 @@ fn main() -> Result<(), JsonDecodeError> {
 }
 ```
 
-The accessor returns `Some` for duplicate keys or a defensive invalid-number
-materialization failure. The legacy `DepthLimit { limit }` reason remains for
-source compatibility but is no longer produced by the shared builder.
+The accessor returns `Some` for duplicate keys, a bounded last-wins
+`ContainerLimit { limit }`, or a defensive invalid-number materialization
+failure. The legacy `DepthLimit { limit }` reason remains for source
+compatibility but is no longer produced by the shared builder; structural
+`max_depth` failures are budget errors.
 Admission, input, configured-budget, and target-deserialization failures
 return `None`. Reasons contain no key or backend text and remain available
 under redacted diagnostics. `into_source()` still returns the existing
@@ -1340,6 +1361,71 @@ original input using the stable offset; the error does not retain it. Encoding
 never retains arbitrary third-party `Serialize::custom` text. The other
 domains expose `JsonEncodeError`, `JsonSyntaxError`, `JsonTreeProcessError`,
 and `JsonTreeMutateError`.
+
+### Adapt a seed error after tree admission
+
+When an application first admits JSON into a protected tree and then runs its
+own Serde seed, the seed error is separate from the admission operation. The
+following example wraps that existing `serde_json::Error`; the adapter does
+not rerun parsing or admission, and it cannot infer normalized input length or
+source coordinates from the tree. A Value-backed deserializer reports no
+original source location, while retaining the supplied raw byte length.
+
+```rust
+use qubit_budget::json::JsonResource;
+use qubit_json::decode::{DiagnosticPolicy, JsonDecodeError, JsonDecodeErrorKind, JsonDecoder};
+use serde::de::{DeserializeSeed, Deserializer};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Record {
+    count: u64,
+}
+
+struct RecordSeed;
+
+impl<'de> DeserializeSeed<'de> for RecordSeed {
+    type Value = Record;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Record::deserialize(deserializer)
+    }
+}
+
+let input = r#"{"count":"not-an-integer"}"#;
+for policy in [DiagnosticPolicy::Redacted, DiagnosticPolicy::Detailed] {
+    let mut decoder = JsonDecoder::unlimited().with_diagnostic_policy(policy);
+    let tree = decoder.decode_value_str(input)?;
+    let serde_error = RecordSeed
+        .deserialize(tree.into_value())
+        .expect_err("a string cannot deserialize as u64");
+    let error: JsonDecodeError<JsonResource> = JsonDecodeError::from_deserialization_error(
+        serde_error,
+        input.len(),
+        policy,
+    );
+
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(error.raw_input_bytes(), input.len());
+    assert_eq!(error.normalized_input_bytes(), None);
+    assert_eq!(error.line(), None);
+    assert_eq!(error.column(), None);
+    match error.into_source() {
+        qubit_json::decode::JsonDecodeErrorSource::Deserialize { source, .. } => {
+            assert_eq!(source.is_some(), policy == DiagnosticPolicy::Detailed);
+        }
+        source => panic!("unexpected adapted source: {source:?}"),
+    }
+}
+Ok::<(), JsonDecodeError<JsonResource>>(())
+```
+
+The adapter preserves the source error only under `Detailed`. `Redacted`
+still preserves the stable `Deserialize` category and metadata supplied to the
+constructor, but drops the Serde source object.
 
 This redaction boundary covers diagnostics generated by the library. A
 `JsonValidatedDecodeError::Policy` preserves the error returned by the caller's

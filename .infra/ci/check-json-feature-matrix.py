@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -36,16 +37,16 @@ FEATURE_SETS = (
 )
 
 
-def run(command: list[str]) -> subprocess.CompletedProcess[str]:
+def run(command: list[str], *, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     print("$ " + " ".join(command), flush=True)
     try:
-        return subprocess.run(command, check=True, text=True)
+        return subprocess.run(command, check=True, text=True, env=env)
     except subprocess.CalledProcessError:
         print("Failed command: " + " ".join(command), flush=True)
         raise
 
 
-def resolved_serde_json(manifest: Path) -> tuple[str, str | None]:
+def resolved_serde_json(manifest: Path, *, env: dict[str, str]) -> tuple[str, str | None]:
     command = [
         "cargo",
         "metadata",
@@ -56,7 +57,7 @@ def resolved_serde_json(manifest: Path) -> tuple[str, str | None]:
         str(manifest),
     ]
     print("$ " + " ".join(command), flush=True)
-    result = subprocess.run(command, check=True, capture_output=True, text=True)
+    result = subprocess.run(command, check=True, capture_output=True, text=True, env=env)
     metadata = json.loads(result.stdout)
     resolve = metadata.get("resolve")
     root_id = None if resolve is None else resolve.get("root")
@@ -112,15 +113,17 @@ def copy_project(project_root: Path, destination: Path) -> None:
             raise FileNotFoundError(f"required matrix input is missing: {source}")
 
 
-def run_case(case: str, project_root: Path, temp_root: Path) -> None:
+def run_case(case: str, project_root: Path, temp_root: Path, target_dir: Path) -> None:
     case_parent = temp_root / case
     case_parent.mkdir()
     with tempfile.TemporaryDirectory(prefix=f"{case}-", dir=case_parent) as temporary:
         case_root = Path(temporary)
         copy_project(project_root, case_root)
         manifest = case_root / "Cargo.toml"
+        environment = dict(os.environ)
+        environment["CARGO_TARGET_DIR"] = str(target_dir)
 
-        original_version, original_source = resolved_serde_json(manifest)
+        original_version, original_source = resolved_serde_json(manifest, env=environment)
         require_crates_io_source(original_source)
         print(
             f"Case {case}: starting serde_json {original_version}; "
@@ -138,9 +141,9 @@ def run_case(case: str, project_root: Path, temp_root: Path) -> None:
         ]
         if case == "minimum":
             update.extend(("--precise", BASELINE_SERDE_JSON))
-        run(update)
+        run(update, env=environment)
 
-        resolved_version, resolved_source = resolved_serde_json(manifest)
+        resolved_version, resolved_source = resolved_serde_json(manifest, env=environment)
         if resolved_source != original_source:
             raise RuntimeError(
                 f"case {case} changed serde_json source from {original_source!r} "
@@ -173,7 +176,12 @@ def run_case(case: str, project_root: Path, temp_root: Path) -> None:
             ]
             if features:
                 command.extend(("--features", features))
-            run(command)
+            run(command, env=environment)
+
+
+def cargo_target_dir(temp_root: Path) -> Path:
+    configured = os.environ.get("CARGO_TARGET_DIR")
+    return Path(configured) if configured else temp_root / "target"
 
 
 def main() -> None:
@@ -185,8 +193,9 @@ def main() -> None:
     cases = ("minimum", "latest") if arguments.case == "all" else (arguments.case,)
     with tempfile.TemporaryDirectory(prefix="qubit-json-feature-matrix-") as temporary:
         temp_root = Path(temporary)
+        target_dir = cargo_target_dir(temp_root)
         for case in cases:
-            run_case(case, project_root, temp_root)
+            run_case(case, project_root, temp_root, target_dir)
 
 
 if __name__ == "__main__":

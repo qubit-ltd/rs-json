@@ -137,6 +137,20 @@ JCS 与唯一键 `Value` 构造复用共享 builder，没有独立固定容器�
 `JsonValueEncoder` 返回 `InvalidRawValue` 表示严格物化契约拒绝了输入，原因可能是重复键、数字约束或
 深度超限，也可能是语法错误。
 
+## Last-wins 值构造
+
+`JsonDecoder::decode_value_last_wins_utf8` 和
+`decode_value_last_wins_utf8_with_container_limit` 按普通严格数字契约构造拥有型受保护值。`-0`
+允许准入，并构造为浮点负零。小数和指数 token 必须是有限值；下溢及十进制舍入沿用配置的
+Rust/serde_json 后端行为。若其他依赖启用了 `serde_json/arbitrary_precision`，后端 `Number`
+表示可以保存允许的长小数或指数数值；该 feature 不会放行 `1e400` 这样的溢出值。
+
+重复对象键按 JSON 反转义后的键匹配，后值覆盖前值；启用 `preserve_order` 时保留首次插入位置。
+所有源成员仍会先消耗值预算，再执行覆盖。值用量只在完整解码成功后提交；失败时已接受的原始输入
+用量仍保留。可选 `max_containers` 限制同时打开的数组和对象，容器根也计入；它与结构深度
+`max_depth` 分开。容器上限错误的粗粒度 kind 为 `Deserialize`，物化原因是
+`ContainerLimit { limit }`。
+
 ## 精确值和更宽的值
 
 小于 `i64::MIN` 或大于 `u64::MAX` 的整数使用 JSON 字符串或显式领域结构。金额等精确十进制
