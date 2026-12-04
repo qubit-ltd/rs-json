@@ -12,7 +12,12 @@ use std::collections::BTreeSet;
 use crate::value::SafeJsonValue;
 use crate::value::internal::SafeValueBuilder;
 
-/// The container currently being materialized.
+/// Holds one open JSON container while the value builder processes its
+/// children.
+///
+/// Standard variants accumulate independently protected child values until the
+/// closing token arrives. Last-wins variants build directly into protected
+/// final containers so replaced members can be safely discarded.
 pub(crate) enum JsonValueFrame {
     /// An array whose children are independently protected values.
     Array(
@@ -20,7 +25,10 @@ pub(crate) enum JsonValueFrame {
         Vec<SafeJsonValue>,
     ),
     /// Last-wins array constructed directly in its protected final container.
-    LastWinsArray(SafeValueBuilder),
+    LastWinsArray(
+        /// Builder retaining array children until the closing token arrives.
+        SafeValueBuilder,
+    ),
     /// An object with a decoded key awaiting its corresponding value.
     Object {
         /// Values accumulated for this object.

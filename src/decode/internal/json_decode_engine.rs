@@ -537,6 +537,23 @@ where
 
     /// Decodes a last-wins document with a bound on simultaneously open
     /// containers.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - Complete UTF-8 JSON document to decode.
+    /// * `diagnostic_policy` - Policy controlling retained syntax details.
+    /// * `max_containers` - Maximum number of simultaneously open arrays and
+    ///   objects accepted during materialization.
+    ///
+    /// # Returns
+    ///
+    /// The protected owned JSON value produced from the document.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input-budget, UTF-8, lexical, value-budget, depth-limit,
+    /// materialization, or commit error. Value measurements are committed
+    /// only on success.
     pub(in crate::decode) fn decode_value_last_wins_utf8_with_container_limit(
         &mut self,
         input: &[u8],
