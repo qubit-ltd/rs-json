@@ -80,6 +80,8 @@ pub fn assert_json_budget_fuzz_input(data: &[u8]) {
         .build();
     assert_json_budget_invariants(input, control_limit(control, INPUT, 4096), limits);
 
+    assert_last_wins_differential(input);
+
     let Ok(value) = parse_literal_value(input) else {
         return;
     };
@@ -96,6 +98,54 @@ pub fn assert_json_budget_fuzz_input(data: &[u8]) {
     let mut selected = usage;
     selected[dimension] = select_budget_limit(raw, usage[dimension]);
     assert_single_decode(&canonical, usage, selected);
+}
+
+
+/// Compares both last-wins entry points with the independent literal-key
+/// oracle for complete, shallow JSON documents inside the strict number range.
+pub fn assert_last_wins_differential(input: &[u8]) {
+    if input.len() > 4096 || !numbers_fit_contract(input) {
+        return;
+    }
+    let Ok(expected) = parse_literal_value(input) else {
+        return;
+    };
+    if reference_usage(&expected, input.len())[DEPTH] > 32 {
+        return;
+    }
+    for bounded in [false, true] {
+        let mut decoder = JsonDecoder::unlimited();
+        let actual = if bounded {
+            decoder.decode_value_last_wins_utf8_with_container_limit(input, 64)
+        } else {
+            decoder.decode_value_last_wins_utf8(input)
+        };
+        let actual = actual.expect("shallow oracle-available last-wins input decodes");
+        assert_literal_values_equal(actual.as_value(), &expected);
+    }
+}
+
+fn assert_literal_values_equal(actual: &Value, expected: &Value) {
+    match (actual, expected) {
+        (Value::Object(actual), Value::Object(expected)) => {
+            assert_eq!(actual.len(), expected.len());
+            assert_eq!(
+                actual.keys().collect::<Vec<_>>(),
+                expected.keys().collect::<Vec<_>>(),
+                "last-wins key iteration order follows the active map feature"
+            );
+            for (key, expected_value) in expected {
+                assert_literal_values_equal(&actual[key], expected_value);
+            }
+        }
+        (Value::Array(actual), Value::Array(expected)) => {
+            assert_eq!(actual.len(), expected.len());
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_literal_values_equal(actual, expected);
+            }
+        }
+        _ => assert_eq!(actual, expected),
+    }
 }
 
 /// Returns the committed node and payload byte counters.
