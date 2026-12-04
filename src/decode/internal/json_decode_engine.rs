@@ -51,6 +51,7 @@ use crate::decode::JsonValidatedLimit;
 use crate::decode::NormalizedJsonDocument;
 use crate::decode::internal::TypedSeed;
 use crate::lexical::JsonLexicalAdmissionPolicy;
+use crate::lexical::JsonLexicalDelimiterCheckTiming;
 use crate::lexical::JsonLexicalError;
 #[cfg(feature = "jcs")]
 use crate::lexical::JsonLexicalErrorReason;
@@ -295,7 +296,15 @@ where
     where
         F: for<'call> FnMut(&'call [JsonPathSegment], JsonNumberToken<'call>) -> Result<JsonNumberPolicy, E>,
     {
-        self.decode_unique_value_buffer(input, options, policy, diagnostic_policy, charge_input, true)
+        self.decode_unique_value_buffer(
+            input,
+            options,
+            policy,
+            diagnostic_policy,
+            charge_input,
+            true,
+            JsonLexicalDelimiterCheckTiming::Deferred,
+        )
     }
 
     /// Shared transactional scanner and materialization path for owned values.
@@ -339,6 +348,7 @@ where
         diagnostic_policy: DiagnosticPolicy,
         charge_input: bool,
         track_path: bool,
+        delimiter_check_timing: JsonLexicalDelimiterCheckTiming,
     ) -> Result<SafeJsonValue, JsonValidatedDecodeError<E, R, Q>>
     where
         F: for<'call> FnMut(&'call [JsonPathSegment], JsonNumberToken<'call>) -> Result<JsonNumberPolicy, E>,
@@ -377,6 +387,7 @@ where
         let result = JsonLexicalScanner::new(attempt.value_transaction_mut(), has_value_limits)
             .with_number_model(model)
             .with_admission_policy(admission_policy)
+            .with_delimiter_check_timing(delimiter_check_timing)
             .with_depth_limit(depth_limit)
             .with_max_encoded_string_bytes(options.max_encoded_string_bytes())
             .scan_with_consumer(input, &mut consumer);
@@ -601,6 +612,7 @@ where
             None => LexicalJsonValueBuilder::last_wins(),
         };
         let scanned = JsonLexicalScanner::new(attempt.value_transaction_mut(), has_value_limits)
+            .with_delimiter_check_timing(JsonLexicalDelimiterCheckTiming::Immediate)
             .with_depth_limit(depth_limit)
             .scan_with_consumer(input, &mut builder);
         if let Err(error) = scanned {
@@ -702,6 +714,7 @@ where
             diagnostic_policy,
             charge_input,
             false,
+            JsonLexicalDelimiterCheckTiming::Immediate,
         )
         .map_err(|error| match error {
             JsonValidatedDecodeError::Decode { error, .. } => error,
@@ -875,8 +888,9 @@ where
         let mut attempt = self.session.begin_value();
         Self::prepare_attempt(&mut attempt, input, metadata, true, has_value_limits)?;
         let mut builder = LexicalJsonValueBuilder::new(JsonNumberModel::Integer64);
-        let scan =
-            JsonLexicalScanner::new(attempt.value_transaction_mut(), false).scan_with_consumer(input, &mut builder);
+        let scan = JsonLexicalScanner::new(attempt.value_transaction_mut(), false)
+            .with_delimiter_check_timing(JsonLexicalDelimiterCheckTiming::Immediate)
+            .scan_with_consumer(input, &mut builder);
         match scan {
             Ok(()) | Err(JsonLexicalScanError::Consumer(_)) => {}
             Err(JsonLexicalScanError::Lexical(error)) => {
@@ -1296,6 +1310,7 @@ where
         let mut builder = LexicalJsonValueBuilder::new(JsonNumberModel::Binary64);
         let scan = JsonLexicalScanner::new(attempt.value_transaction_mut(), false)
             .with_number_model(JsonNumberModel::Binary64)
+            .with_delimiter_check_timing(JsonLexicalDelimiterCheckTiming::Immediate)
             .scan_with_consumer(input, &mut builder);
         match scan {
             Ok(()) | Err(JsonLexicalScanError::Consumer(_)) => {}

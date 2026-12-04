@@ -55,6 +55,69 @@ fn test_decode_value_last_wins_keeps_literal_keys_and_last_values() {
 }
 
 #[test]
+fn test_number_delimiter_syntax_precedes_owned_materialization_failures() {
+    for input in [b"1e400x".as_slice(), b"18446744073709551616x".as_slice(), b"[1x]".as_slice()] {
+        let mut decoder = JsonDecoder::unlimited();
+        let error = decoder
+            .decode_value_utf8(input)
+            .expect_err("an invalid number delimiter must fail lexical admission");
+        assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+
+        let mut decoder = JsonDecoder::unlimited();
+        let error = decoder
+            .decode_value_last_wins_utf8(input)
+            .expect_err("last-wins must report malformed numeric syntax before number range");
+        assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+
+        let mut decoder = JsonDecoder::unlimited();
+        let error = decoder
+            .decode_value_last_wins_utf8_with_container_limit(input, 8)
+            .expect_err("bounded last-wins must report malformed numeric syntax first");
+        assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+    }
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_value_utf8(br#"{"n":18446744073709551616x}"#)
+        .expect_err("an object member's illegal number suffix must be a syntax error");
+    assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+}
+
+#[test]
+fn test_number_delimiter_precedence_is_stable_across_decode_entry_points() {
+    let input = "1e400x";
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_value_str(input)
+        .expect_err("owned string decoding must reject the illegal number suffix");
+    assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_value_input(&mut std::io::Cursor::new(input.as_bytes()))
+        .expect_err("owned input decoding must reject the illegal number suffix");
+    assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_str::<Value>(input)
+        .expect_err("typed decoding must reject the illegal number suffix");
+    assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .validate_str(input)
+        .expect_err("validation must reject the illegal number suffix");
+    assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+
+    let mut decoder = JsonDecoder::unlimited();
+    let error = decoder
+        .decode_unique_str::<Value>(input)
+        .expect_err("unique decoding must reject the illegal number suffix");
+    assert_eq!(error.syntax_error().unwrap().reason(), JsonSyntaxErrorReason::InvalidNumber);
+}
+
+#[test]
 fn test_decode_value_last_wins_preserves_original_member_position() {
     let value = JsonDecoder::unlimited()
         .decode_value_last_wins_utf8(br#"{"first":1,"replace":2,"last":3,"replace":4}"#)

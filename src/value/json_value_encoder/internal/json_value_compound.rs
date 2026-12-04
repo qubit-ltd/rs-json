@@ -1299,6 +1299,7 @@ where
         let transaction = ctx.transaction();
         crate::lexical::JsonLexicalScanner::at_depth(transaction, depth, has_limits)
             .with_number_model(crate::lexical::JsonNumberModel::Integer64)
+            .with_delimiter_check_timing(crate::lexical::JsonLexicalDelimiterCheckTiming::Immediate)
             .scan_with_consumer(text.as_bytes(), &mut RawValueConsumer { builder: &mut builder })
     };
     match scan {

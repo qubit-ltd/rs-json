@@ -321,6 +321,46 @@ fn test_decoder_seed_rejects_integer_outside_64_bit_range() {
     assert_eq!(error.kind(), JsonDecodeErrorKind::InvalidJson);
 }
 
+#[test]
+fn test_invalid_number_delimiter_precedes_number_byte_budget_for_owned_inputs() {
+    let input = "1e400x";
+    let limits = || {
+        JsonDecodeLimits::<JsonResource, usize>::builder()
+            .max_input_bytes(64)
+            .value_limits(
+                JsonValueLimits::<JsonResource, usize>::builder()
+                    .max_nodes(16)
+                    .number_bytes_limit(ResourceLimit::new(JsonResource::NumberBytes, 1))
+                    .build(),
+            )
+            .build()
+    };
+
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits()));
+    let error = decoder
+        .decode_value_str(input)
+        .expect_err("invalid number syntax must be checked before NumberBytes");
+    assert_eq!(error.syntax_error().unwrap().reason(), qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber);
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits()));
+    let error = decoder
+        .decode_value_utf8(input.as_bytes())
+        .expect_err("invalid number syntax must be checked before NumberBytes");
+    assert_eq!(error.syntax_error().unwrap().reason(), qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber);
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits()));
+    let error = decoder
+        .decode_value_input(&mut std::io::Cursor::new(input.as_bytes()))
+        .expect_err("invalid number syntax must be checked before NumberBytes");
+    assert_eq!(error.syntax_error().unwrap().reason(), qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber);
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+}
+
 /// Verifies lexical limits reject input before a seed is invoked.
 #[test]
 fn test_point_limit_fails_before_seed_and_keeps_work_charged() {
