@@ -54,12 +54,39 @@ src/
 `NormalizingJsonDecoder` 持有不可变 `NormalizingJsonDecodePolicy`，只执行显式配置的规则：空白、
 BOM、Markdown 围栏及字符串内控制字符处理。它不推测缺失的 JSON 标点或结构。
 
-`NormalizingJsonDecodePolicy` 只定义文本规范化和诊断行为，不拥有预算。调用方通过
-`NormalizingJsonDecoder::with_limits(policy, limits)` 显式传入 `JsonDecodeLimits`，或通过
-`NormalizingJsonDecoder::new(policy, session)` 复用唯一的 `JsonDecodeSession`。
-raw/normalized 输入字节以及 depth、nodes、collection、payload 等限制全部来自该 limits/session；
-只有明确传入 `JsonDecodeLimits::<qubit_budget::json::JsonResource, usize>::default()` 才表示无限预算。原始输入和规范化输入先累计，解码后
-value 的消耗暂存；完整强类型解码成功才提交 value 消耗，失败后输入消耗仍留在 session 中。
+`NormalizingJsonDecodePolicy` 只定义文本规范化和诊断行为，不拥有预算。限额属于
+`JsonDecodeLimits` 及由其创建的 `JsonDecodeSession`。
+`JsonDecodeLimits::new()`、`JsonDecodeLimits::default()` 和空的
+`JsonDecodeLimits::builder().build()` 都不会配置任何限额。`NormalizingJsonDecodePolicy`
+的 builder 配置规范化行为；空的策略 builder 不会配置解码限额。要使用无上限 session，可将上述空限额之一传给
+`NormalizingJsonDecoder::with_limits(policy, limits)`，或用它创建 session 后传给
+`NormalizingJsonDecoder::new(policy, session)`。`new()` 不会把有界 session 变成无上限；它会原样复用调用方传入的 session。
+
+例如，空限额允许解码该文档，而一字节的原始输入限额会以预算错误拒绝它：
+
+```rust
+use qubit_budget::json::{JsonDecodeLimits, JsonDecodeSession, JsonResource};
+use qubit_json::decode::{JsonDecodeError, JsonDecodeErrorKind, NormalizingJsonDecodePolicy, NormalizingJsonDecoder};
+use serde_json::Value;
+
+let policy = NormalizingJsonDecodePolicy::builder().build();
+let limits = JsonDecodeLimits::builder().build();
+let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+assert!(decoder.decode_str::<Value>("{}")?.is_object());
+
+let policy = NormalizingJsonDecodePolicy::builder().build();
+let limits = JsonDecodeLimits::builder().max_input_bytes(1_usize).build();
+let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+let error = decoder.decode_str::<Value>("{}").expect_err("the raw input limit is one byte");
+assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+
+let unbounded = JsonDecodeSession::from_limits(JsonDecodeLimits::<JsonResource, usize>::default());
+let policy = NormalizingJsonDecodePolicy::builder().build();
+let _decoder = NormalizingJsonDecoder::new(policy, unbounded);
+# Ok::<(), JsonDecodeError>(())
+```
+
+原始输入字节、规范化输入字节和解码后值的资源始终是独立计费维度。原始字节按原始输入限额计费；生成的规范化文本按规范化输入限额计费；depth、nodes、collection 和 payload 按值限额计费。原始输入和规范化输入先累计；解码后的 value 消耗暂存，完整强类型解码成功后才提交。解码失败后，已计入的输入消耗仍保留在 session 中。
 
 一次性 `decode_str`/`decode_utf8` 为避免让临时规范化缓冲区逃逸，只接受
 `DeserializeOwned`。需要借用反序列化、Serde seed 或重复物化时，调用方先通过

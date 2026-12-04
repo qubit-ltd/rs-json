@@ -126,15 +126,50 @@ only applies explicitly configured rules: whitespace, BOM, Markdown fences,
 and control characters inside strings. It never guesses missing JSON
 punctuation or structure.
 
-The policy defines normalization and diagnostic behavior, not budgets. The
-caller supplies limits with
-`NormalizingJsonDecoder::with_limits(policy, limits)`, or reuses a
-`JsonDecodeSession` with `NormalizingJsonDecoder::new(policy, session)`.
-Raw and normalized input bytes, depth, nodes, collection sizes, and payload
-limits all come from that limits object or session. A default limits value is
-unlimited only when the caller explicitly selects it. Raw and normalized input
-are charged first; decoded-value charges remain staged until complete typed
-decoding succeeds. Input charges remain in the session after a failed decode.
+The policy defines normalization and diagnostic behavior, not budgets. Limits
+belong to `JsonDecodeLimits` and the `JsonDecodeSession` built from them.
+`JsonDecodeLimits::new()`, `JsonDecodeLimits::default()`, and an empty
+`JsonDecodeLimits::builder().build()` all leave every limit unconfigured. The
+builder for `NormalizingJsonDecodePolicy` configures normalization behavior; an
+empty policy builder does not configure decoding limits. To use an unbounded
+session, pass one of those empty limits values to
+`NormalizingJsonDecoder::with_limits(policy, limits)`, or build a session from
+it and pass that session to `NormalizingJsonDecoder::new(policy, session)`.
+`new()` does not make a bounded session unbounded: it reuses exactly the
+session supplied by the caller.
+
+For example, empty limits admit this document, while a one-byte raw input limit
+rejects it with a budget error:
+
+```rust
+use qubit_budget::json::{JsonDecodeLimits, JsonDecodeSession, JsonResource};
+use qubit_json::decode::{JsonDecodeError, JsonDecodeErrorKind, NormalizingJsonDecodePolicy, NormalizingJsonDecoder};
+use serde_json::Value;
+
+let policy = NormalizingJsonDecodePolicy::builder().build();
+let limits = JsonDecodeLimits::builder().build();
+let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+assert!(decoder.decode_str::<Value>("{}")?.is_object());
+
+let policy = NormalizingJsonDecodePolicy::builder().build();
+let limits = JsonDecodeLimits::builder().max_input_bytes(1_usize).build();
+let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+let error = decoder.decode_str::<Value>("{}").expect_err("the raw input limit is one byte");
+assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+
+let unbounded = JsonDecodeSession::from_limits(JsonDecodeLimits::<JsonResource, usize>::default());
+let policy = NormalizingJsonDecodePolicy::builder().build();
+let _decoder = NormalizingJsonDecoder::new(policy, unbounded);
+# Ok::<(), JsonDecodeError>(())
+```
+
+Raw input bytes, normalized input bytes, and decoded-value resources remain
+separate accounting dimensions. Raw bytes are charged against the raw-input
+limit; the resulting normalized text is charged against the normalized-input
+limit; depth, nodes, collection sizes, and payloads are charged against the
+value limits. Raw and normalized input are charged first; decoded-value charges
+remain staged until complete typed decoding succeeds. Input charges remain in
+the session after a failed decode.
 
 One-shot `decode_str` and `decode_utf8` require `DeserializeOwned`, so a
 temporary normalized buffer cannot escape the call. For borrowed decoding,
