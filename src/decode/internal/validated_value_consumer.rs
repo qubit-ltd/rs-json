@@ -109,33 +109,6 @@ impl<F, E> ValidatedValueConsumer<F, E> {
         self.builder.finish_guarded()
     }
 
-    /// Checks raw encoded string content bytes, excluding surrounding quotes.
-    ///
-    /// # Parameters
-    ///
-    /// - `token_len` is the encoded token length, including its quotes.
-    /// - `offset` is the source byte offset of the token.
-    ///
-    /// # Errors
-    ///
-    /// Returns a limit error when the encoded content exceeds the configured
-    /// maximum.
-    fn check_encoded_limit(&self, token_len: usize, offset: usize) -> Result<(), ValidatedConsumerError<E>> {
-        let Some(maximum) = self.options.max_encoded_string_bytes() else {
-            return Ok(());
-        };
-        let observed = token_len.saturating_sub(2);
-        if observed > maximum {
-            return Err(ValidatedConsumerError::Limit {
-                limit: JsonValidatedLimit::EncodedStringBytes,
-                maximum,
-                observed,
-                offset,
-            });
-        }
-        Ok(())
-    }
-
     /// Completes one scalar or container and advances/pops its parent path
     /// state.
     fn complete_value(&mut self) {
@@ -159,7 +132,10 @@ impl<F, E> ValidatedValueConsumer<F, E> {
 
 impl<'input, F, E> JsonLexicalConsumer<'input> for ValidatedValueConsumer<F, E>
 where
-    F: for<'call> FnMut(&'call [JsonPathSegment], JsonNumberToken<'call>) -> Result<JsonNumberPolicy, E>,
+    F: for<'call> FnMut(
+        &'call [JsonPathSegment],
+        JsonNumberToken<'call>,
+    ) -> Result<JsonNumberPolicy, E>,
 {
     /// Internal failure category mapped by the decode engine to its public
     /// error.
@@ -195,6 +171,7 @@ where
                 offset,
             });
         }
+        debug_assert!(self.track_path || self.path.is_empty());
         Ok(())
     }
 
@@ -221,6 +198,7 @@ where
                 offset,
             });
         }
+        debug_assert!(self.track_path || self.path.is_empty());
         Ok(())
     }
 
@@ -236,8 +214,10 @@ where
     ///
     /// Returns the policy callback's error when it rejects the number token.
     fn before_number(&mut self, token: &'input str, offset: usize) -> Result<(), Self::Error> {
-        self.next_number_policy = (self.policy)(&self.path, JsonNumberToken::from_validated(token, offset))
-            .map_err(|source| ValidatedConsumerError::Policy { source, offset })?;
+        self.next_number_policy =
+            (self.policy)(&self.path, JsonNumberToken::from_validated(token, offset))
+                .map_err(|source| ValidatedConsumerError::Policy { source, offset })?;
+        debug_assert!(self.track_path || self.path.is_empty());
         Ok(())
     }
 
@@ -261,31 +241,29 @@ where
                 let value = JsonNumberToken::from_validated(text, offset)
                     .exact_safe_integer()
                     .map_err(|source| ValidatedConsumerError::Exact { source, offset })?;
-                self.builder.try_accept_number(value.into(), offset).map_err(|source| {
-                    ValidatedConsumerError::Materialization {
+                self.builder
+                    .try_accept_number(value.into(), offset)
+                    .map_err(|source| ValidatedConsumerError::Materialization {
                         source,
                         context: JsonDecodeContext::Number,
-                    }
-                })?;
+                    })?;
                 self.next_number_policy = JsonNumberPolicy::Preserve;
                 self.complete_value();
             }
             JsonLexicalEvent::Key { token, offset } => {
-                self.check_encoded_limit(token.len(), offset)?;
                 let key = from_slice::<String>(token).expect("scanner admitted valid key token");
                 let path_key = self.track_path.then(|| key.clone());
-                self.builder.try_accept_decoded_key(key, offset).map_err(|source| {
-                    ValidatedConsumerError::Materialization {
+                self.builder
+                    .try_accept_decoded_key(key, offset)
+                    .map_err(|source| ValidatedConsumerError::Materialization {
                         source,
                         context: JsonDecodeContext::ObjectKey,
-                    }
-                })?;
+                    })?;
                 if let Some(key) = path_key {
                     self.path.push(JsonPathSegment::Key(key));
                 }
             }
             JsonLexicalEvent::String { token, offset } => {
-                self.check_encoded_limit(token.len(), offset)?;
                 self.builder
                     .try_accept(JsonLexicalEvent::String { token, offset })
                     .map_err(|source| ValidatedConsumerError::Materialization {
@@ -295,43 +273,45 @@ where
                 self.complete_value();
             }
             JsonLexicalEvent::BeginArray { .. } => {
-                self.builder
-                    .try_accept(event)
-                    .map_err(|source| ValidatedConsumerError::Materialization {
+                self.builder.try_accept(event).map_err(|source| {
+                    ValidatedConsumerError::Materialization {
                         source,
                         context: JsonDecodeContext::Value,
-                    })?;
-                self.containers.push(ValidatedContainer::Array { next_index: 0 });
+                    }
+                })?;
+                self.containers
+                    .push(ValidatedContainer::Array { next_index: 0 });
             }
             JsonLexicalEvent::BeginObject { .. } => {
-                self.builder
-                    .try_accept(event)
-                    .map_err(|source| ValidatedConsumerError::Materialization {
+                self.builder.try_accept(event).map_err(|source| {
+                    ValidatedConsumerError::Materialization {
                         source,
                         context: JsonDecodeContext::Value,
-                    })?;
+                    }
+                })?;
                 self.containers.push(ValidatedContainer::Object);
             }
             JsonLexicalEvent::EndArray { .. } | JsonLexicalEvent::EndObject { .. } => {
-                self.builder
-                    .try_accept(event)
-                    .map_err(|source| ValidatedConsumerError::Materialization {
+                self.builder.try_accept(event).map_err(|source| {
+                    ValidatedConsumerError::Materialization {
                         source,
                         context: JsonDecodeContext::Value,
-                    })?;
+                    }
+                })?;
                 self.containers.pop();
                 self.complete_value();
             }
             other => {
-                self.builder
-                    .try_accept(other)
-                    .map_err(|source| ValidatedConsumerError::Materialization {
+                self.builder.try_accept(other).map_err(|source| {
+                    ValidatedConsumerError::Materialization {
                         source,
                         context: JsonDecodeContext::Value,
-                    })?;
+                    }
+                })?;
                 self.complete_value();
             }
         }
+        debug_assert!(self.track_path || self.path.is_empty());
         Ok(())
     }
 }
