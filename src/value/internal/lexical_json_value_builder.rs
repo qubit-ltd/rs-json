@@ -9,7 +9,6 @@
 
 use std::collections::BTreeSet;
 
-#[cfg(feature = "jcs")]
 use serde_json::Number;
 use serde_json::Value;
 
@@ -30,6 +29,8 @@ use crate::value::internal::SafeValueBuilder;
 pub(crate) struct LexicalJsonValueBuilder {
     /// Number representation contract applied to already admitted tokens.
     model: JsonNumberModel,
+    /// Whether repeated decoded object keys replace the earlier member.
+    last_wins: bool,
     /// Open container frames paired with scanner begin/end events.
     frames: Vec<JsonValueFrame>,
     /// Completed root, populated only after all its children have been built.
@@ -47,10 +48,21 @@ impl LexicalJsonValueBuilder {
     pub(crate) fn new(model: JsonNumberModel) -> Self {
         Self {
             model,
+            last_wins: false,
             frames: Vec::new(),
             root: None,
             error: None,
         }
+    }
+
+    /// Creates a builder that replaces repeated members with their last value.
+    ///
+    /// This policy is reserved for the explicit last-wins decoder entry point.
+    /// The scanner still emits and accounts for every source event.
+    pub(crate) fn last_wins() -> Self {
+        let mut builder = Self::new(JsonNumberModel::Integer64);
+        builder.last_wins = true;
+        builder
     }
 
     /// Consumes one scanner event and returns the first materialization failure
@@ -163,6 +175,9 @@ impl LexicalJsonValueBuilder {
             JsonLexicalEvent::Boolean { value, .. } => self.try_push_value(Value::Bool(value)),
             JsonLexicalEvent::Number { token, offset } => {
                 let number = match self.model {
+                    JsonNumberModel::Integer64 if self.last_wins => std::str::from_utf8(token)
+                        .ok()
+                        .and_then(|text| serde_json::from_str::<Number>(text).ok()),
                     JsonNumberModel::Integer64 => std::str::from_utf8(token)
                         .ok()
                         .and_then(|text| StrictJsonNumber::from_admitted_lexeme(text).ok()),
@@ -202,6 +217,7 @@ impl LexicalJsonValueBuilder {
                 self.frames.push(JsonValueFrame::Object {
                     values: Vec::new(),
                     keys: BTreeSet::new(),
+                    positions: std::collections::HashMap::new(),
                     pending_key: None,
                 });
                 Ok(())
@@ -252,7 +268,7 @@ impl LexicalJsonValueBuilder {
         let Some(JsonValueFrame::Object { keys, pending_key, .. }) = self.frames.last_mut() else {
             unreachable!("scanner emits keys within objects")
         };
-        if keys.contains(key.as_str()) {
+        if keys.contains(key.as_str()) && !self.last_wins {
             return Err(JsonValueMaterializationError::DuplicateKey { offset });
         }
         keys.insert(key.clone());
@@ -279,10 +295,19 @@ impl LexicalJsonValueBuilder {
         match self.frames.last_mut() {
             Some(JsonValueFrame::Array(values)) => values.push(guarded),
             Some(JsonValueFrame::Object {
-                values, pending_key, ..
+                values, positions, pending_key, ..
             }) => {
                 let key = pending_key.take().expect("object value follows key event");
-                values.push((key, guarded));
+                if self.last_wins {
+                    if let Some(position) = positions.get(&key).copied() {
+                        values[position].1 = guarded;
+                    } else {
+                        positions.insert(key.clone(), values.len());
+                        values.push((key, guarded));
+                    }
+                } else {
+                    values.push((key, guarded));
+                }
             }
             None => {
                 debug_assert!(self.root.is_none());

@@ -8,6 +8,7 @@
 //! One guarded open array or object in a lexical JSON value builder.
 
 use std::collections::BTreeSet;
+use std::collections::HashMap;
 
 use crate::value::SafeJsonValue;
 
@@ -24,6 +25,8 @@ pub(crate) enum JsonValueFrame {
         values: Vec<(String, SafeJsonValue)>,
         /// Decoded keys accepted for this object.
         keys: BTreeSet<String>,
+        /// Position of each first occurrence for last-wins replacement.
+        positions: HashMap<String, usize>,
         /// Key emitted immediately before the next value.
         pending_key: Option<String>,
     },

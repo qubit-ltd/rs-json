@@ -37,6 +37,66 @@ use serde_json::Value;
 use serde_json::json;
 
 #[test]
+fn test_decode_value_last_wins_keeps_literal_keys_and_last_values() {
+    let input = br#"{"$serde_json::private::Number":"literal","extra":true,"$serde_json::private::Number":42,"nested":{"$serde_json::private::Number":"nested","x":1,"x":2}}"#;
+    let mut decoder = JsonDecoder::unlimited();
+    let value = decoder
+        .decode_value_last_wins_utf8(input)
+        .expect("last-wins decoding should preserve literal keys");
+    assert_eq!(value.as_value()["$serde_json::private::Number"], 42);
+    assert_eq!(value.as_value()["extra"], true);
+    assert_eq!(value.as_value()["nested"]["$serde_json::private::Number"], "nested");
+    assert_eq!(value.as_value()["nested"]["x"], 2);
+
+    let error = JsonDecoder::unlimited()
+        .decode_value_utf8(input)
+        .expect_err("the existing entry point must continue rejecting duplicates");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+}
+
+#[test]
+fn test_decode_value_last_wins_preserves_original_member_position() {
+    let value = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8(br#"{"first":1,"replace":2,"last":3,"replace":4}"#)
+        .expect("duplicate key should replace its value");
+    let object = value.as_value().as_object().expect("root should be object");
+    assert_eq!(
+        object.keys().collect::<Vec<_>>(),
+        serde_json::from_str::<Value>(r#"{"first":1,"replace":2,"last":3}"#)
+            .expect("unique-key baseline should parse")
+            .as_object()
+            .expect("baseline should be object")
+            .keys()
+            .collect::<Vec<_>>(),
+        "overwrite must retain the backend's ordinary key position"
+    );
+    assert_eq!(object["replace"], 4);
+}
+
+#[test]
+fn test_decode_value_last_wins_keeps_strict_number_range() {
+    for input in [b"18446744073709551616".as_slice(), b"1e400".as_slice()] {
+        let error = JsonDecoder::unlimited()
+            .decode_value_last_wins_utf8(input)
+            .expect_err("last-wins decoding must keep strict numeric limits");
+        assert_eq!(error.kind(), JsonDecodeErrorKind::InvalidJson);
+        assert!(error.syntax_error().is_some(), "numeric range failure must retain syntax detail");
+    }
+    let lexeme = "0.123456789012345678901234567890";
+    let value = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8(lexeme.as_bytes())
+        .expect("an in-range fractional lexeme should materialize");
+    let expected = serde_json::from_str::<Value>(lexeme).expect("serde_json should admit this number");
+    assert_eq!(value.as_value().as_number().unwrap().to_string(), expected.as_number().unwrap().to_string());
+
+    let error = JsonDecoder::unlimited()
+        .decode_value_last_wins_utf8(b"{\n \"x\":1,\n \"y\": }")
+        .expect_err("malformed values should retain source coordinates");
+    let syntax = error.syntax_error().expect("syntax detail should be available");
+    assert_eq!((syntax.line(), syntax.column()), (3, 7));
+}
+
+#[test]
 fn test_indexed_object_keys_preserve_decoded_identity() {
     let duplicate = r#"{"a":1,"\u0061":2}"#;
     let error = JsonDecoder::unlimited().decode_value_str(duplicate).unwrap_err();

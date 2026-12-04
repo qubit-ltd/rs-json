@@ -512,6 +512,67 @@ where
         self.decode_owned_value_buffer(input, diagnostic_policy, true)
     }
 
+    /// Decodes a complete document with last occurrence winning for each key.
+    ///
+    /// Every source event remains in the lexical admission transaction even
+    /// when its member later replaces an earlier value.
+    pub(in crate::decode) fn decode_value_last_wins_utf8(
+        &mut self,
+        input: &[u8],
+        diagnostic_policy: DiagnosticPolicy,
+    ) -> Result<SafeJsonValue, JsonDecodeError<R, Q>> {
+        let raw_input_bytes = input.len();
+        let depth_limit = self.session.value_budget().limits().max_depth();
+        let has_value_limits = self.session.value_budget().limits().has_limits();
+        let mut attempt = self.session.begin_value();
+        attempt.try_consume_input_bytes(raw_input_bytes).map_err(|source| {
+            JsonDecodeError::budget(source, JsonDecodeStage::Input, raw_input_bytes, None, diagnostic_policy)
+        })?;
+        from_utf8(input).map_err(|source| JsonDecodeError::invalid_utf8(source, raw_input_bytes, diagnostic_policy))?;
+        let mut builder = LexicalJsonValueBuilder::last_wins();
+        let scanned = JsonLexicalScanner::new(attempt.value_transaction_mut(), has_value_limits)
+            .with_depth_limit(depth_limit)
+            .scan_with_consumer(input, &mut builder);
+        if let Err(error) = scanned {
+            return Err(match error {
+                JsonLexicalScanError::Lexical(error) => {
+                    Self::map_validated_lexical_error(error, raw_input_bytes, diagnostic_policy)
+                }
+                JsonLexicalScanError::Consumer(JsonValueMaterializationError::InvalidNumber { offset }) => {
+                    let (line, column) = Self::materialization_error_position(input, offset);
+                    JsonDecodeError::materialization(
+                        JsonError::custom(format_args!("invalid strict JSON number at line {line} column {column}")),
+                        JsonMaterializationErrorReason::InvalidNumber,
+                        raw_input_bytes,
+                        diagnostic_policy,
+                    )
+                }
+                JsonLexicalScanError::Consumer(JsonValueMaterializationError::DuplicateKey { .. }) => {
+                    unreachable!("last-wins materialization does not reject duplicate keys")
+                }
+                JsonLexicalScanError::EncodedStringLimit { .. } => {
+                    unreachable!("this decoder configures no encoded-string limit")
+                }
+            });
+        }
+        let value = builder.finish_guarded().map_err(|source| {
+            let reason = match source {
+                JsonValueMaterializationError::DuplicateKey { .. } => JsonMaterializationErrorReason::DuplicateKey,
+                JsonValueMaterializationError::InvalidNumber { .. } => JsonMaterializationErrorReason::InvalidNumber,
+            };
+            JsonDecodeError::materialization(
+                JsonError::custom("JSON value materialization failed"),
+                reason,
+                raw_input_bytes,
+                diagnostic_policy,
+            )
+        })?;
+        attempt.commit().map_err(|source| {
+            JsonDecodeError::budget(source, JsonDecodeStage::Admission, raw_input_bytes, None, diagnostic_policy)
+        })?;
+        Ok(value)
+    }
+
     /// Decodes an already-buffered owned value, optionally charging its input.
     ///
     /// This path disables path tracking because it does not invoke an external

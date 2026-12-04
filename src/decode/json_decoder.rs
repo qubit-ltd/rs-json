@@ -145,6 +145,36 @@ where
         self.engine.decode_value_utf8(input, self.diagnostic_policy)
     }
 
+    /// Decodes one complete document into a guarded value, keeping object keys
+    /// as literal strings and letting the last occurrence of a key win.
+    ///
+    /// Repeated source members are all charged against value limits. Replacing
+    /// a value retains the key's original position when the selected
+    /// `serde_json::Map` backend preserves insertion order. Number tokens are
+    /// materialized from their validated source lexemes, including when
+    /// `serde_json/arbitrary_precision` is enabled.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - Complete UTF-8 JSON document.
+    ///
+    /// # Returns
+    ///
+    /// The protected owned value after input and value accounting succeed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured error for invalid UTF-8, syntax, numeric range,
+    /// invalid materialization, or configured resource limits. This method
+    /// does not change the duplicate-rejecting behavior of
+    /// [`Self::decode_value_utf8`].
+    pub fn decode_value_last_wins_utf8(
+        &mut self,
+        input: &[u8],
+    ) -> Result<SafeJsonValue, JsonDecodeError<R, Q>> {
+        self.engine.decode_value_last_wins_utf8(input, self.diagnostic_policy)
+    }
+
     /// UTF-8 string form of [`Self::decode_value_utf8`].
     ///
     /// # Parameters

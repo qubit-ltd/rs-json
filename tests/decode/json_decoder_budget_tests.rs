@@ -22,6 +22,47 @@ use serde::de::DeserializeSeed;
 use serde::de::Error as DeError;
 use serde::de::IgnoredAny;
 
+#[test]
+fn test_last_wins_budget_counts_overwritten_members_and_rolls_back_value() {
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .input_bytes_limit(ResourceLimit::new(JsonResource::InputBytes, 100))
+        .value_limits(
+            JsonValueLimits::<JsonResource, usize>::builder()
+                .structure_limits(
+                    StructureLimits::builder().nodes_limit(ResourceLimit::new(JsonResource::Nodes, 2)),
+                )
+                .build(),
+        )
+        .build();
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits));
+    let input = br#"{"x":1,"x":2}"#;
+    let error = decoder
+        .decode_value_last_wins_utf8(input)
+        .expect_err("overwritten source members must still consume admission nodes");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
+}
+
+#[test]
+fn test_last_wins_obeys_root_inclusive_depth_limit() {
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .value_limits(
+            JsonValueLimits::<JsonResource, usize>::builder()
+                .structure_limits(
+                    StructureLimits::builder().depth_limit(ResourceLimit::new(JsonResource::Depth, 1)),
+                )
+                .build(),
+        )
+        .build();
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits));
+    assert!(decoder.decode_value_last_wins_utf8(b"null").is_ok());
+    let error = decoder
+        .decode_value_last_wins_utf8(b"[0]")
+        .expect_err("a child beyond the root-inclusive depth limit must fail");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+}
+
 /// Verifies escaped and direct Unicode text consume the same decoded payload.
 #[test]
 fn test_escaped_and_direct_unicode_charge_equal_decoded_payload() {
