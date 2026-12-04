@@ -647,8 +647,11 @@ where
                 let (line, column) = Self::materialization_error_position(input, offset);
                 JsonDecodeError::deserialize_at(
                     JsonError::custom(format_args!(
-                        "maximum JSON container depth exceeded at line {line} column {column}"
+                        "maximum simultaneously open JSON containers exceeded at line {line} column {column}"
                     )),
+                    JsonMaterializationErrorReason::ContainerLimit {
+                        limit: max_containers.expect("container limit errors require a configured cap"),
+                    },
                     raw_input_bytes,
                     line,
                     column,

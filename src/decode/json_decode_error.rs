@@ -332,6 +332,7 @@ where
     /// A deserialization error carrying the supplied source coordinates.
     pub(crate) fn deserialize_at(
         source: JsonError,
+        reason: JsonMaterializationErrorReason,
         raw_input_bytes: usize,
         line: usize,
         column: usize,
@@ -341,7 +342,7 @@ where
             (diagnostic_policy == DiagnosticPolicy::Detailed).then(|| Arc::new(source) as Arc<dyn Error + Send + Sync>);
         Self {
             diagnostic_policy,
-            materialization_reason: None,
+            materialization_reason: Some(reason),
             failure: JsonDecodeErrorSource::Deserialize {
                 raw_input_bytes,
                 normalized_input_bytes: None,
@@ -396,15 +397,14 @@ where
         }
     }
 
-    /// Returns the safe reason for a unique-key intermediate-tree failure.
+    /// Returns the safe reason for a JSON value materialization failure.
     ///
-    /// Returns `Some(reason)` when unique-key tree construction failed because
-    /// of a duplicate key or a defensive unrepresentable admitted number.
-    /// The legacy depth-limit reason remains for source compatibility, but the
-    /// shared builder has no fixed container cap and configured depth failures
-    /// are reported as budget errors. Returns `None` for lexical, input,
-    /// budget, and target-deserialization
-    /// failures. The reason remains available under redacted diagnostics and
+    /// Returns `Some(reason)` for duplicate keys, unrepresentable admitted
+    /// numbers, or a bounded last-wins container limit. The legacy depth-limit
+    /// reason remains for source compatibility; configured structural depth
+    /// failures are still reported as budget errors. Returns `None` for
+    /// lexical, input, budget, and target-deserialization failures. The reason
+    /// remains available under redacted diagnostics and
     /// contains no input-derived text. Read it before consuming the error with
     /// [`Self::into_source`].
     ///
