@@ -333,12 +333,10 @@ where
                     value.serialize(JsonEncodeSerializer::<_, R, Q, false>::new(&mut inner, &context))
                 }
             };
-            if result.is_ok() {
-                let _ = Write::flush(&mut output);
-            }
             output.into_result(result)
         };
         result?;
+        qubit_io::Output::flush(writer).map_err(JsonEncodeError::<R, Q>::write)?;
         attempt.commit().map_err(JsonEncodeError::<R, Q>::budget)?;
         Ok(())
     }
