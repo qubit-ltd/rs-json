@@ -417,10 +417,11 @@ fn drop_tree_slow(root: &mut Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::SafeJsonValue;
-    use super::drop_tree;
     use serde_json::Map;
     use serde_json::Value;
+
+    use super::SafeJsonValue;
+    use super::drop_tree;
 
     #[test]
     fn test_shallow_drop_skips_work_stack_and_nulls_root() {
@@ -436,10 +437,7 @@ mod tests {
         for mut root in shallow_values {
             SafeJsonValue::take_drop_reserve_calls_for_test();
             drop_tree(&mut root);
-            assert!(
-                root.is_null(),
-                "shallow cleanup must leave a null root slot"
-            );
+            assert!(root.is_null(), "shallow cleanup must leave a null root slot");
             assert_eq!(
                 SafeJsonValue::take_drop_reserve_calls_for_test(),
                 0,
@@ -453,10 +451,7 @@ mod tests {
         let mut root = serde_json::json!([{"nested": [true, null]}]);
         drop_tree(&mut root);
 
-        assert!(
-            root.is_null(),
-            "iterative cleanup must leave a null root slot"
-        );
+        assert!(root.is_null(), "iterative cleanup must leave a null root slot");
         assert!(
             SafeJsonValue::take_drop_reserve_calls_for_test() > 0,
             "nonempty trees must retain the iterative work-stack path"
