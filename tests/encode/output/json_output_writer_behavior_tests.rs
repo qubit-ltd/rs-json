@@ -7,8 +7,11 @@
 // =============================================================================
 //! Tests bounded JSON output error precedence.
 
+use std::io;
+
 use qubit_budget::json::JsonEncodeLimits;
 use qubit_budget::json::JsonResource;
+use qubit_io::Output;
 use qubit_json::encode::JsonEncodeErrorKind;
 use qubit_json::encode::JsonEncoder;
 use qubit_json::encode::JsonSerializationErrorKind;
@@ -110,6 +113,99 @@ impl Serialize for SwallowedPrivateNumberElement {
         let _ = sequence.serialize_element(&NonFinitePrivateNumber);
         sequence.end()
     }
+}
+
+/// Ignores a nested value-budget failure before ending the sequence.
+struct SwallowedValueBudget;
+
+impl Serialize for SwallowedValueBudget {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(1))?;
+        let _ = sequence.serialize_element("too long");
+        sequence.end()
+    }
+}
+
+/// Ignores a nested write failure before ending the sequence.
+struct SwallowedWriteFailure;
+
+impl Serialize for SwallowedWriteFailure {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(1))?;
+        let _ = sequence.serialize_element("write failure");
+        sequence.end()
+    }
+}
+
+/// Output that records flush calls and can reject writes or flushing.
+struct RecordingOutput {
+    flushes: usize,
+    fail_write: bool,
+    fail_flush: bool,
+}
+
+impl Output for RecordingOutput {
+    type Item = u8;
+
+    unsafe fn write_unchecked(
+        &mut self,
+        _input: &[u8],
+        _index: usize,
+        count: usize,
+    ) -> io::Result<usize> {
+        if self.fail_write {
+            Err(io::Error::other("injected write failure"))
+        } else {
+            Ok(count)
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flushes += 1;
+        if self.fail_flush {
+            Err(io::Error::other("injected flush failure"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Verifies failed incremental serialization never flushes and retains its
+/// first structured error.
+fn assert_incremental_failure_does_not_flush<T: Serialize>(
+    value: &T,
+    limits: JsonEncodeLimits,
+    fail_write: bool,
+    expected_kind: JsonEncodeErrorKind,
+) {
+    let mut encoder = JsonEncoder::with_limits(limits);
+    let mut output = RecordingOutput {
+        flushes: 0,
+        fail_write,
+        fail_flush: true,
+    };
+
+    let error = encoder
+        .write_incremental(&mut output, value)
+        .expect_err("the nested failure must remain the operation error");
+
+    assert_eq!(error.kind(), expected_kind);
+    if expected_kind == JsonEncodeErrorKind::Write {
+        assert_eq!(
+            error.write_error().map(io::Error::kind),
+            Some(io::ErrorKind::Other)
+        );
+    }
+    if expected_kind == JsonEncodeErrorKind::Budget {
+        assert_eq!(encoder.session().value_budget().used_nodes(), Some(0));
+    }
+    assert_eq!(output.flushes, 0);
 }
 
 /// Emits a partial value before returning an opaque custom serialization error.
@@ -437,6 +533,58 @@ fn test_json_output_writer_preserves_raw_json_error_precedence() {
 
     assert_eq!(error.kind(), JsonEncodeErrorKind::InvalidRawJson);
     assert!(error.syntax_error().is_some());
+}
+
+#[test]
+fn test_incremental_output_flushes_only_after_successful_serialization() {
+    assert_incremental_failure_does_not_flush(
+        &SwallowedNonFiniteElement,
+        JsonEncodeLimits::new(),
+        false,
+        JsonEncodeErrorKind::Serialize,
+    );
+    assert_incremental_failure_does_not_flush(
+        &MaskedInvalidRawValue,
+        JsonEncodeLimits::new(),
+        false,
+        JsonEncodeErrorKind::InvalidRawJson,
+    );
+    assert_incremental_failure_does_not_flush(
+        &SwallowedValueBudget,
+        JsonEncodeLimits::builder()
+            .max_nodes(8)
+            .max_string_bytes(1)
+            .build(),
+        false,
+        JsonEncodeErrorKind::Budget,
+    );
+    assert_incremental_failure_does_not_flush(
+        &SwallowedWriteFailure,
+        JsonEncodeLimits::new(),
+        true,
+        JsonEncodeErrorKind::Write,
+    );
+}
+
+#[test]
+fn test_incremental_output_preserves_flush_error_after_success() {
+    let mut encoder = JsonEncoder::unlimited();
+    let mut output = RecordingOutput {
+        flushes: 0,
+        fail_write: false,
+        fail_flush: true,
+    };
+
+    let error = encoder
+        .write_incremental(&mut output, &true)
+        .expect_err("flush failure must remain a write error");
+
+    assert_eq!(error.kind(), JsonEncodeErrorKind::Write);
+    assert_eq!(
+        error.write_error().map(io::Error::kind),
+        Some(io::ErrorKind::Other)
+    );
+    assert_eq!(output.flushes, 1);
 }
 
 #[test]
