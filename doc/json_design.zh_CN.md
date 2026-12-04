@@ -30,6 +30,25 @@ src/
 泛化的 `JsonDecodeEngine<'budget, R, Q>`。共享核心统一负责 session、lexical admission、数字契约、
 顶层类型检查、Serde 物化和 transaction 提交边界；各 facade 选择适用的输入规则与公开入口形态。
 
+### 拥有型 last-wins 解码
+
+`JsonDecoder::decode_value_last_wins_utf8` 在一次词法扫描中构造受保护的
+`SafeJsonValue`。带容器上限版本
+`decode_value_last_wins_utf8_with_container_limit` 额外限制同时打开的数组和对象数量
+（若根是容器，也计入）。键按 JSON 反转义后的字符串匹配，不做 Unicode 规范化。后续成员会替换
+相同解码键的值；启用 `serde_json/preserve_order` 后，map 保留首次插入时确定的位置。
+
+扫描器会把每个源成员计入值限制，包括后来被替换的值。值用量只在完整成功后提交；已接受的原始输入
+用量单独计费，后续语法、预算或物化失败不会撤销。可选容器上限独立于包含根值的结构深度
+`max_depth`：超过上限时记录首个超限容器位置，但继续扫描，因此后续语法或预算错误可以优先返回。
+若最终返回 `ContainerLimit { limit }`，普通错误 kind 仍为 `Deserialize`，
+`JsonDecodeError::materialization_error_reason()` 可读取结构化原因。
+
+数字会从源 lexeme 校验后再构造。普通契约要求小数和指数形式为有限值；受控值 builder 将 `-0`
+构造为浮点负零。启用 `serde_json/arbitrary_precision` 时，允许的长小数数值可以保留为 `Number`，
+无需强制经过有限 `f64`。这些入口使用共享 builder，不会隐式拒绝重复键；需要拒绝时使用
+`decode_value_utf8` 或唯一键入口。
+
 ## Normalizing facade
 
 `NormalizingJsonDecoder` 持有不可变 `NormalizingJsonDecodePolicy`，只执行显式配置的规则：空白、
@@ -102,8 +121,8 @@ seed）。该路径先执行普通严格词法准入，并暂存源文档的 val
 配置深度超限则作为准入预算错误返回。目标 seed 自身的失败没有原文坐标。只有目标构造成功后才提交 value 计量；失败时
 已接受的输入计量仍保留。详见[重复对象键指南](user_guide.zh_CN.md#重复对象键)。
 
-`JsonDecodeError::materialization_error_reason()` 为唯一键构造失败提供可复制的旁路原因：
-`DuplicateKey` 或防御性的 `InvalidNumber`。历史 `DepthLimit { limit }` 原因因源码兼容而保留，
+`JsonDecodeError::materialization_error_reason()` 为共享值物化失败提供可复制的旁路原因，
+涵盖唯一键与受限 last-wins 构造：`DuplicateKey`、`ContainerLimit { limit }` 或防御性的 `InvalidNumber`。历史 `DepthLimit { limit }` 原因因源码兼容而保留，
 但共享 builder 当前不会产生它。其他解码失败返回 `None`。
 原因不受 `DiagnosticPolicy` 影响、不含输入文本，并会由 `Clone` 保留。调用 `into_source()` 前应先读取原因；
 `JsonDecodeErrorSource` 及其公开变体保持不变，因此现有粗粒度错误映射无需迁移。构造错误坐标仍按

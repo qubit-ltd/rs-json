@@ -170,6 +170,26 @@ when projecting a genuine `serde_json::value::RawValue`. A `JsonValueEncoder` `I
 denotes rejection by the strict materialization contract, which can include
 duplicate keys, numeric constraints, or depth as well as invalid syntax.
 
+## Last-wins value construction
+
+`JsonDecoder::decode_value_last_wins_utf8` and
+`decode_value_last_wins_utf8_with_container_limit` build an owned protected
+value while retaining the ordinary strict number contract. `-0` is admitted and
+constructed as floating-point negative zero. Fraction and exponent tokens must
+be finite; underflow and decimal rounding follow the configured Rust/serde_json
+backend. When another dependency enables `serde_json/arbitrary_precision`,
+accepted long fractional or exponent values can use the backend's
+`Number` representation; this feature does not permit overflow such as `1e400`.
+
+Duplicate object keys are matched after JSON unescaping. The last value wins,
+while `preserve_order` retains the position of the first insertion. Every source
+member still consumes value budget before replacement. Value usage commits only
+after the entire decode succeeds, while accepted raw input usage remains charged
+after failure. The optional `max_containers` cap counts simultaneously open
+arrays and objects, including a container root; it is separate from structural
+`max_depth`. A cap failure has coarse kind `Deserialize` and the structured
+`ContainerLimit { limit }` materialization reason.
+
 ## Exact and wider values
 
 Use a JSON string or an explicit domain representation for integers below

@@ -185,6 +185,19 @@ JSON 语法和 Serde 兼容性，并允许调用方限制原始及规范化输�
 `qubit-budget` 负责限制、资源标识、预算和会话；`qubit-json` 负责 JSON 规范化、词法校验、
 文本编解码、值构造和遍历。
 
+### 选择重复键行为
+
+受保护值树需要拒绝重复对象键时，使用 `decode_value_str` 或
+`decode_value_utf8`。需要拥有型 typed 结果拒绝重复键，并在 feature 统一时保留原生数字
+Serde 事件时，使用 `decode_unique_str`、`decode_unique_utf8` 或
+`decode_unique_seed_utf8`。需要以 last-wins 方式物化为 `SafeJsonValue` 时，两个入口是
+`decode_value_last_wins_utf8` 和
+`decode_value_last_wins_utf8_with_container_limit`。它们在 JSON 反转义后匹配键，并用后值替换前值；
+所有源成员都会计入值预算。启用 `preserve_order` 后，替换会保留该键首次插入的位置。值用量仅在
+成功后提交；失败后已接受的原始输入计费仍保留。带容器限制的入口另有同时打开容器上限；
+`max_depth` 仍是结构深度预算。最终返回的容器上限错误 kind 为 `Deserialize`，并可通过
+`materialization_error_reason()` 读取 `ContainerLimit { limit }`。详见[重复对象键](doc/user_guide.zh_CN.md#重复对象键)。
+
 ### 核心类型与接口形状
 
 公开 API 围绕编解码器、文档对象和值树访问器组织。下表中的 `Value` 指
@@ -193,7 +206,7 @@ JSON 语法和 Serde 兼容性，并允许调用方限制原始及规范化输�
 
 | 公开 API | 输入 → 输出 | 状态与选用方式 |
 | --- | --- | --- |
-| `decode::JsonDecoder` | `&str` / `&[u8]` → `T` 或 `SafeJsonValue`；字节输入源 → 自有结果 | 持有累计计量的解码会话和诊断策略。`decode_str` / `decode_utf8` 用于 Serde 目标类型，`decode_value_*` 生成拒绝重复键的受保护值树，`validate_*` 只做验证。 |
+| `decode::JsonDecoder` | `&str` / `&[u8]` → `T` 或 `SafeJsonValue`；字节输入源 → 自有结果 | 持有累计计量的解码会话和诊断策略。`decode_str` / `decode_utf8` 用于 Serde 目标类型，`decode_value_*` 生成拒绝重复键的受保护值树（last-wins 树使用两个 `decode_value_last_wins_utf8*` 方法），`validate_*` 只做验证。 |
 | `decode::NormalizingJsonDecoder` | 外部文本 → `T`，或通过 `prepare_*` → `NormalizedJsonDocument` | 按显式的 `NormalizingJsonDecodePolicy` 清理文本，再严格解码，资源用量计入累计会话。一次性解码要求目标实现 `DeserializeOwned`。 |
 | `decode::NormalizedJsonDocument<'input>` | 准备好的文档 → 规范化 `&str` 或后续解码得到的 `T` | 通过 `Cow<'input, str>` 借用或持有文本，并记录原始、规范化字节数。结果需要借用规范化文本时，先准备文档，再从文档解码。 |
 | `encode::JsonEncoder` | `&T: Serialize` → `Vec<u8>` 或字节输出源 | 持有累计计量的编码会话，通过 `to_vec`、`write_buffered`、`write_incremental` 输出严格 JSON。 |

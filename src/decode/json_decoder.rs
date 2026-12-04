@@ -150,9 +150,14 @@ where
     ///
     /// Repeated source members are all charged against value limits. Replacing
     /// a value retains the key's original position when the selected
-    /// `serde_json::Map` backend preserves insertion order. Number tokens are
-    /// materialized from their validated source lexemes, including when
-    /// `serde_json/arbitrary_precision` is enabled.
+    /// `serde_json::Map` backend preserves insertion order. Keys are compared
+    /// after JSON unescaping, without Unicode normalization. All source members
+    /// are charged against value limits, including members later replaced; the
+    /// value charge commits only if the complete decode succeeds. Accepted raw
+    /// input charges remain consumed if decoding later fails. Number tokens are
+    /// materialized from validated source lexemes, including when
+    /// `serde_json/arbitrary_precision` is enabled; `-0` is represented as
+    /// floating-point negative zero by controlled value construction.
     ///
     /// # Parameters
     ///
@@ -174,9 +179,18 @@ where
 
     /// Decodes a last-wins JSON document with a limit on open containers.
     ///
-    /// Every source event is still scanned and charged after the first
-    /// container exceeds the limit, so syntax and budget errors retain their
-    /// usual precedence over the deserialization limit error.
+    /// Keys are matched after JSON unescaping, and the last value replaces
+    /// earlier values. Every source member is charged against value limits,
+    /// including replaced members; value usage commits only on success, while
+    /// accepted raw input charges remain consumed after failure.
+    ///
+    /// The cap counts simultaneously open arrays and objects, including a
+    /// container root. It is independent of the root-inclusive structural
+    /// `max_depth` budget. After the cap is exceeded, scanning continues so
+    /// later syntax or budget errors can take precedence. If the cap is the
+    /// final error, `materialization_error_reason()` returns
+    /// `ContainerLimit { limit }` while the coarse error kind remains
+    /// `Deserialize`.
     ///
     /// # Parameters
     ///
@@ -191,8 +205,8 @@ where
     /// # Errors
     ///
     /// Returns the same errors as [`Self::decode_value_last_wins_utf8`], plus
-    /// a deserialization error at the first container opening beyond the
-    /// configured bound.
+    /// a deserialization error with a `ContainerLimit { limit }` reason when
+    /// no later syntax or budget error takes precedence.
     pub fn decode_value_last_wins_utf8_with_container_limit(
         &mut self,
         input: &[u8],

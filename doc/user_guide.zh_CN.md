@@ -811,6 +811,18 @@ fn main() -> Result<(), JsonDecodeError<JsonResource>> {
 }
 ```
 
+若需要保留最终成员并构造 `SafeJsonValue`，使用
+`decode_value_last_wins_utf8`；还需要限制同时打开的数组和对象时，使用
+`decode_value_last_wins_utf8_with_container_limit`。两者按解码后的键比较：在
+`{"x":1,"\u0078":2}` 中，后一个值会替换前一个。键不做 Unicode 规范化；
+`$serde_json::private::Number` 这样的字面键仍是普通键。启用 `preserve_order` 后，替换会保留
+首次插入位置。即使成员值随后会被覆盖，扫描器仍会把每个源成员计入 map-entry、node 等值限制；
+值预算用量暂存，并在解码失败时回滚。已接受的原始输入字节单独计费，后续失败不会撤销。
+
+可选的 `max_containers` 限制同时打开的数组和对象数量，容器根也计入；它独立于包含根值的结构深度
+`max_depth`。超限后仍继续扫描，因此后续语法或预算错误可能优先返回。若最终返回容器上限错误，
+粗粒度 kind 为 `Deserialize`，`materialization_error_reason()` 返回 `ContainerLimit { limit }`。
+
 唯一键路径会通过 `JsonDecodeError::materialization_error_reason()` 提供安全的构造原因。
 如果后续还要消费 `into_source()`，请先读取并保存原因：
 
@@ -834,8 +846,9 @@ fn main() -> Result<(), JsonDecodeError> {
 }
 ```
 
-重复键和防御性的无效数字物化失败会返回 `Some`。历史 `DepthLimit { limit }` 原因仍保留以兼容旧调用方，
-但共享 builder 当前不再产生它；准入、输入、配置预算和目标类型反序列化失败返回 `None`。原因不含键名或后端文本，
+重复键、受限 last-wins 的 `ContainerLimit { limit }` 和防御性的无效数字物化失败会返回 `Some`。历史
+`DepthLimit { limit }` 原因仍保留以兼容旧调用方，但共享 builder 当前不再产生它；结构性
+`max_depth` 超限作为预算错误返回。准入、输入、配置预算和目标类型反序列化失败返回 `None`。原因不含键名或后端文本，
 脱敏诊断下也能读取。`into_source()` 仍返回原有的
 `JsonDecodeErrorSource`；适配层若还需要原因，应先保存它。物化错误坐标继续使用从 1 开始的 UTF-8 字节列，
 只有 LF 会开始新行。

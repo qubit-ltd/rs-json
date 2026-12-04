@@ -960,6 +960,25 @@ belongs to the requested Serde target: `serde_json::Value` and
 reject duplicate known fields. Choose the target that expresses the document
 contract instead of assuming that `strict` includes key uniqueness.
 
+For a protected `SafeJsonValue` that should keep the final member instead, use
+`decode_value_last_wins_utf8`; use
+`decode_value_last_wins_utf8_with_container_limit` when an additional cap on
+simultaneously open arrays and objects is required. Both compare decoded keys: in
+`{"x":1,"\u0078":2}`, the second value replaces the first. Unicode is not
+normalized, and literal keys such as `$serde_json::private::Number` remain
+ordinary keys. With `preserve_order`, the replacement keeps the first insertion
+position. The scanner still checks every source member against map-entry, node,
+and related value limits, even when its value is later replaced; value-budget
+usage is staged and rolls back if decoding fails. Accepted original input bytes
+are accounted separately and remain charged after a later failure.
+
+The optional `max_containers` counts simultaneously open arrays and objects,
+including a container root; it is independent of root-inclusive structural
+`max_depth`. If the cap is crossed, scanning continues so later syntax or budget
+errors can win. When the cap is the returned failure, the coarse kind is
+`Deserialize` and `materialization_error_reason()` reports
+`ContainerLimit { limit }`.
+
 Use `decode_unique_str` with `DuplicateKeyRejectingJsonValue` when every
 object must have unique keys and numbers must survive `arbitrary_precision`
 feature unification:
@@ -1023,9 +1042,11 @@ fn main() -> Result<(), JsonDecodeError> {
 }
 ```
 
-The accessor returns `Some` for duplicate keys or a defensive invalid-number
-materialization failure. The legacy `DepthLimit { limit }` reason remains for
-source compatibility but is no longer produced by the shared builder.
+The accessor returns `Some` for duplicate keys, a bounded last-wins
+`ContainerLimit { limit }`, or a defensive invalid-number materialization
+failure. The legacy `DepthLimit { limit }` reason remains for source
+compatibility but is no longer produced by the shared builder; structural
+`max_depth` failures are budget errors.
 Admission, input, configured-budget, and target-deserialization failures
 return `None`. Reasons contain no key or backend text and remain available
 under redacted diagnostics. `into_source()` still returns the existing

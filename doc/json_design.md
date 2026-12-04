@@ -80,7 +80,8 @@ target construction succeeds; accepted input charges remain consumed on
 failure. See the [duplicate object keys guide](user_guide.md#duplicate-object-keys).
 
 `JsonDecodeError::materialization_error_reason()` adds a copyable side-channel
-reason for unique-key construction failures: `DuplicateKey` or defensive
+reason for shared value-materialization failures, including unique-key and
+bounded last-wins construction: `DuplicateKey`, `ContainerLimit { limit }`, or defensive
 `InvalidNumber`. The legacy `DepthLimit { limit }` reason remains for source
 compatibility but the shared builder does not currently produce it. Other
 decode failures return `None`. The reason is independent of `DiagnosticPolicy`, contains no
@@ -88,6 +89,35 @@ input text, and is preserved by `Clone`. Read it before `into_source()`;
 `JsonDecodeErrorSource` and its public variants remain unchanged, so existing
 coarse error mappings remain compatible. Materialization coordinates retain
 one-based UTF-8 byte columns and LF line breaks.
+
+### Owned last-wins decoding
+
+`JsonDecoder::decode_value_last_wins_utf8` builds a protected `SafeJsonValue` in
+one lexical scan. Its bounded counterpart,
+`decode_value_last_wins_utf8_with_container_limit`, adds a cap on simultaneously
+open arrays and objects (the root counts when it is a container). Keys are
+compared after JSON unescaping, without Unicode normalization. A later member
+replaces the value for an equal decoded key; with `serde_json/preserve_order`,
+the map retains the position assigned at first insertion.
+
+The scanner charges every source member against value limits, including values
+that are later replaced. Those value charges commit only after complete success;
+accepted raw input charges are separate and remain consumed after syntax, budget,
+or materialization failure. The optional container cap is distinct from
+root-inclusive structural `max_depth`: exceeding the cap records the first
+container opening, then scanning continues so later syntax or budget failures
+can take precedence. If `ContainerLimit { limit }` is returned, the ordinary
+error kind stays `Deserialize`, and
+`JsonDecodeError::materialization_error_reason()` exposes the structured reason.
+
+Numbers are validated from source lexemes before construction. Fractional and
+exponent forms must be finite under the ordinary contract; `-0` becomes floating
+negative zero in the controlled value builder. When
+`serde_json/arbitrary_precision` is enabled, accepted long fractional values
+can retain their `Number` representation instead of being forced through a
+finite `f64`. These entry points use the shared builder and do not implicitly
+reject duplicates; use `decode_value_utf8` or the unique-key APIs when rejection
+is required.
 
 ## Normalizing facade
 
