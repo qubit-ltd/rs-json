@@ -300,10 +300,12 @@ where
             input,
             options,
             policy,
-            diagnostic_policy,
-            charge_input,
-            true,
-            JsonLexicalDelimiterCheckTiming::Deferred,
+            (
+                diagnostic_policy,
+                charge_input,
+                true,
+                JsonLexicalDelimiterCheckTiming::Deferred,
+            ),
         )
     }
 
@@ -345,14 +347,12 @@ where
         input: &[u8],
         options: &JsonValidatedDecodeOptions,
         policy: F,
-        diagnostic_policy: DiagnosticPolicy,
-        charge_input: bool,
-        track_path: bool,
-        delimiter_check_timing: JsonLexicalDelimiterCheckTiming,
+        scan_options: (DiagnosticPolicy, bool, bool, JsonLexicalDelimiterCheckTiming),
     ) -> Result<SafeJsonValue, JsonValidatedDecodeError<E, R, Q>>
     where
         F: for<'call> FnMut(&'call [JsonPathSegment], JsonNumberToken<'call>) -> Result<JsonNumberPolicy, E>,
     {
+        let (diagnostic_policy, charge_input, track_path, delimiter_check_timing) = scan_options;
         let raw_input_bytes = input.len();
         let depth_limit = self.session.value_budget().limits().max_depth();
         let has_value_limits = self.session.value_budget().limits().has_limits();
@@ -714,10 +714,12 @@ where
             input,
             &options,
             |_, _| Ok::<_, Infallible>(JsonNumberPolicy::Preserve),
-            diagnostic_policy,
-            charge_input,
-            false,
-            JsonLexicalDelimiterCheckTiming::Immediate,
+            (
+                diagnostic_policy,
+                charge_input,
+                false,
+                JsonLexicalDelimiterCheckTiming::Immediate,
+            ),
         )
         .map_err(|error| match error {
             JsonValidatedDecodeError::Decode { error, .. } => error,

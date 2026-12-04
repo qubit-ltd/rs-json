@@ -143,24 +143,34 @@ rejects it with a budget error:
 
 ```rust
 use qubit_budget::json::{JsonDecodeLimits, JsonDecodeSession, JsonResource};
-use qubit_json::decode::{JsonDecodeError, JsonDecodeErrorKind, NormalizingJsonDecodePolicy, NormalizingJsonDecoder};
+use qubit_json::decode::{JsonDecodeErrorKind, NormalizingJsonDecodePolicy, NormalizingJsonDecoder};
 use serde_json::Value;
 
-let policy = NormalizingJsonDecodePolicy::builder().build();
-let limits = JsonDecodeLimits::builder().build();
-let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
-assert!(decoder.decode_str::<Value>("{}")?.is_object());
+fn main() {
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder().build();
+    let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+    assert!(decoder
+        .decode_str::<Value>("{}")
+        .expect("empty limits admit the document")
+        .is_object());
 
-let policy = NormalizingJsonDecodePolicy::builder().build();
-let limits = JsonDecodeLimits::builder().max_input_bytes(1_usize).build();
-let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
-let error = decoder.decode_str::<Value>("{}").expect_err("the raw input limit is one byte");
-assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_input_bytes(1_usize)
+        .build();
+    let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+    let error = decoder
+        .decode_str::<Value>("{}")
+        .expect_err("the raw input limit is one byte");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
 
-let unbounded = JsonDecodeSession::from_limits(JsonDecodeLimits::<JsonResource, usize>::default());
-let policy = NormalizingJsonDecodePolicy::builder().build();
-let _decoder = NormalizingJsonDecoder::new(policy, unbounded);
-# Ok::<(), JsonDecodeError>(())
+    let unbounded = JsonDecodeSession::from_limits(
+        JsonDecodeLimits::<JsonResource, usize>::default(),
+    );
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let _decoder = NormalizingJsonDecoder::new(policy, unbounded);
+}
 ```
 
 Raw input bytes, normalized input bytes, and decoded-value resources remain

@@ -100,7 +100,6 @@ pub fn assert_json_budget_fuzz_input(data: &[u8]) {
     assert_single_decode(&canonical, usage, selected);
 }
 
-
 /// Compares both last-wins entry points with the independent literal-key
 /// oracle for complete, shallow JSON documents inside the strict number range.
 pub fn assert_last_wins_differential(input: &[u8]) {

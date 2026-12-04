@@ -66,24 +66,34 @@ BOM、Markdown 围栏及字符串内控制字符处理。它不推测缺失的 J
 
 ```rust
 use qubit_budget::json::{JsonDecodeLimits, JsonDecodeSession, JsonResource};
-use qubit_json::decode::{JsonDecodeError, JsonDecodeErrorKind, NormalizingJsonDecodePolicy, NormalizingJsonDecoder};
+use qubit_json::decode::{JsonDecodeErrorKind, NormalizingJsonDecodePolicy, NormalizingJsonDecoder};
 use serde_json::Value;
 
-let policy = NormalizingJsonDecodePolicy::builder().build();
-let limits = JsonDecodeLimits::builder().build();
-let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
-assert!(decoder.decode_str::<Value>("{}")?.is_object());
+fn main() {
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder().build();
+    let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+    assert!(decoder
+        .decode_str::<Value>("{}")
+        .expect("empty limits admit the document")
+        .is_object());
 
-let policy = NormalizingJsonDecodePolicy::builder().build();
-let limits = JsonDecodeLimits::builder().max_input_bytes(1_usize).build();
-let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
-let error = decoder.decode_str::<Value>("{}").expect_err("the raw input limit is one byte");
-assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_input_bytes(1_usize)
+        .build();
+    let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+    let error = decoder
+        .decode_str::<Value>("{}")
+        .expect_err("the raw input limit is one byte");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
 
-let unbounded = JsonDecodeSession::from_limits(JsonDecodeLimits::<JsonResource, usize>::default());
-let policy = NormalizingJsonDecodePolicy::builder().build();
-let _decoder = NormalizingJsonDecoder::new(policy, unbounded);
-# Ok::<(), JsonDecodeError>(())
+    let unbounded = JsonDecodeSession::from_limits(
+        JsonDecodeLimits::<JsonResource, usize>::default(),
+    );
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let _decoder = NormalizingJsonDecoder::new(policy, unbounded);
+}
 ```
 
 原始输入字节、规范化输入字节和解码后值的资源始终是独立计费维度。原始字节按原始输入限额计费；生成的规范化文本按规范化输入限额计费；depth、nodes、collection 和 payload 按值限额计费。原始输入和规范化输入先累计；解码后的 value 消耗暂存，完整强类型解码成功后才提交。解码失败后，已计入的输入消耗仍保留在 session 中。

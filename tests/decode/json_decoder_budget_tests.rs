@@ -349,7 +349,10 @@ fn test_invalid_number_delimiter_precedes_number_byte_budget_for_owned_inputs() 
     let error = decoder
         .decode_value_str(input)
         .expect_err("invalid number syntax must be checked before NumberBytes");
-    assert_eq!(error.syntax_error().unwrap().reason(), qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber);
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber
+    );
     assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
 
@@ -357,7 +360,10 @@ fn test_invalid_number_delimiter_precedes_number_byte_budget_for_owned_inputs() 
     let error = decoder
         .decode_value_utf8(input.as_bytes())
         .expect_err("invalid number syntax must be checked before NumberBytes");
-    assert_eq!(error.syntax_error().unwrap().reason(), qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber);
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber
+    );
     assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
 
@@ -365,7 +371,10 @@ fn test_invalid_number_delimiter_precedes_number_byte_budget_for_owned_inputs() 
     let error = decoder
         .decode_value_input(&mut std::io::Cursor::new(input.as_bytes()))
         .expect_err("invalid number syntax must be checked before NumberBytes");
-    assert_eq!(error.syntax_error().unwrap().reason(), qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber);
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber
+    );
     assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
 }

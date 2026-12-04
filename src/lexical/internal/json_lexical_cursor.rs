@@ -51,7 +51,8 @@ where
     admission_policy: JsonLexicalAdmissionPolicy,
     /// Optional maximum root-inclusive value depth; the document root is one.
     depth_limit: Option<Q>,
-    /// Selects when number delimiters are checked relative to consumer callbacks.
+    /// Selects when number delimiters are checked relative to consumer
+    /// callbacks.
     delimiter_check_timing: JsonLexicalDelimiterCheckTiming,
     /// Optional maximum source bytes inside each string token, excluding its
     /// two quotes and including bytes used for escapes.
@@ -145,7 +146,8 @@ where
         self.depth_limit = depth_limit;
     }
 
-    /// Selects whether a number delimiter is checked before or after consumer callbacks.
+    /// Selects whether a number delimiter is checked before or after consumer
+    /// callbacks.
     ///
     /// Deferred timing lets a consumer stop on a materialization error without
     /// scanning the following delimiter.
