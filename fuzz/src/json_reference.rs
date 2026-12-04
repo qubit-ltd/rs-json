@@ -62,9 +62,7 @@ pub struct LiteralSourceMetrics {
 
 /// Parses a literal-key value and measures all source events before
 /// last-wins replacement.
-pub fn parse_literal_value_with_metrics(
-    input: &[u8],
-) -> Result<(Value, LiteralSourceMetrics), serde_json::Error> {
+pub fn parse_literal_value_with_metrics(input: &[u8]) -> Result<(Value, LiteralSourceMetrics), serde_json::Error> {
     let mut metrics = LiteralSourceMetrics::default();
     let mut parser = serde_json::Deserializer::from_slice(input);
     let value = LiteralValueSeed {
@@ -105,12 +103,8 @@ impl<'de> DeserializeSeed<'de> for LiteralValueSeed<'_> {
             self.metrics.payload_bytes += bytes;
             return Ok(Value::Number(number));
         }
-        if matches!(first, Some(b'[' | b'{'))
-            && self.container_depth >= MAX_REFERENCE_CONTAINER_DEPTH
-        {
-            return Err(D::Error::custom(
-                "literal reference container depth exceeded",
-            ));
+        if matches!(first, Some(b'[' | b'{')) && self.container_depth >= MAX_REFERENCE_CONTAINER_DEPTH {
+            return Err(D::Error::custom("literal reference container depth exceeded"));
         }
         let mut parser = serde_json::Deserializer::from_str(text);
         let value = parser

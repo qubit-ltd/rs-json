@@ -153,12 +153,7 @@ struct RecordingOutput {
 impl Output for RecordingOutput {
     type Item = u8;
 
-    unsafe fn write_unchecked(
-        &mut self,
-        _input: &[u8],
-        _index: usize,
-        count: usize,
-    ) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, _input: &[u8], _index: usize, count: usize) -> io::Result<usize> {
         if self.fail_write {
             Err(io::Error::other("injected write failure"))
         } else {
@@ -197,10 +192,7 @@ fn assert_incremental_failure_does_not_flush<T: Serialize>(
 
     assert_eq!(error.kind(), expected_kind);
     if expected_kind == JsonEncodeErrorKind::Write {
-        assert_eq!(
-            error.write_error().map(io::Error::kind),
-            Some(io::ErrorKind::Other)
-        );
+        assert_eq!(error.write_error().map(io::Error::kind), Some(io::ErrorKind::Other));
     }
     if expected_kind == JsonEncodeErrorKind::Budget {
         assert_eq!(encoder.session().value_budget().used_nodes(), Some(0));
@@ -551,10 +543,7 @@ fn test_incremental_output_flushes_only_after_successful_serialization() {
     );
     assert_incremental_failure_does_not_flush(
         &SwallowedValueBudget,
-        JsonEncodeLimits::builder()
-            .max_nodes(8)
-            .max_string_bytes(1)
-            .build(),
+        JsonEncodeLimits::builder().max_nodes(8).max_string_bytes(1).build(),
         false,
         JsonEncodeErrorKind::Budget,
     );
@@ -580,10 +569,7 @@ fn test_incremental_output_preserves_flush_error_after_success() {
         .expect_err("flush failure must remain a write error");
 
     assert_eq!(error.kind(), JsonEncodeErrorKind::Write);
-    assert_eq!(
-        error.write_error().map(io::Error::kind),
-        Some(io::ErrorKind::Other)
-    );
+    assert_eq!(error.write_error().map(io::Error::kind), Some(io::ErrorKind::Other));
     assert_eq!(output.flushes, 1);
 }
 

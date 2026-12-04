@@ -124,11 +124,7 @@ pub fn assert_last_wins_differential_with_control(input: &[u8], control: &[u8; C
         return;
     };
     let source_usage = source_usage(metrics, input.len());
-    assert_last_wins_transaction_basics(
-        input,
-        control,
-        Some((&expected, source_usage, metrics.container_peak)),
-    );
+    assert_last_wins_transaction_basics(input, control, Some((&expected, source_usage, metrics.container_peak)));
 
     if metrics.container_peak > 0 {
         let cap = metrics.container_peak - 1;
@@ -141,15 +137,9 @@ pub fn assert_last_wins_differential_with_control(input: &[u8], control: &[u8; C
             error.materialization_error_reason(),
             Some(JsonMaterializationErrorReason::ContainerLimit { limit: cap })
         );
-        assert_eq!(
-            decoder.session().input_budget().unwrap().used(),
-            input.len()
-        );
+        assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
         assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
-        assert_eq!(
-            decoder.session().value_budget().used_payload_bytes(),
-            Some(0)
-        );
+        assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(0));
     }
 }
 
@@ -171,8 +161,7 @@ fn assert_last_wins_transaction_basics(
             |(_, exact, _)| {
                 let mut selected = exact;
                 for (dimension, used) in selected.iter_mut().enumerate() {
-                    let raw =
-                        u16::from_le_bytes([control[dimension * 2], control[dimension * 2 + 1]]);
+                    let raw = u16::from_le_bytes([control[dimension * 2], control[dimension * 2 + 1]]);
                     *used = select_budget_limit(raw, *used);
                 }
                 let input_limit = selected[INPUT];
@@ -191,22 +180,12 @@ fn assert_last_wins_transaction_basics(
         if let (Ok(actual), Some((expected, _, _))) = (&result, oracle) {
             assert_literal_values_equal(actual.as_value(), expected);
         }
-        let expected_input = if input_limit >= input.len() {
-            input.len()
-        } else {
-            0
-        };
-        assert_eq!(
-            decoder.session().input_budget().unwrap().used(),
-            expected_input
-        );
+        let expected_input = if input_limit >= input.len() { input.len() } else { 0 };
+        assert_eq!(decoder.session().input_budget().unwrap().used(), expected_input);
         if result.is_err() {
             assert_eq!(usage(decoder.session().value_budget()), before);
         } else if let Some((_, exact, _)) = oracle {
-            assert_eq!(
-                decoder.session().value_budget().used_nodes(),
-                Some(exact[NODES])
-            );
+            assert_eq!(decoder.session().value_budget().used_nodes(), Some(exact[NODES]));
             assert_eq!(
                 decoder.session().value_budget().used_payload_bytes(),
                 Some(exact[PAYLOAD_BYTES])
@@ -305,10 +284,7 @@ pub fn assert_json_budget_invariants(
             let result = decoder.decode_utf8::<Value>(input);
             let after = usage(decoder.session().value_budget());
             if result.is_err() {
-                assert_eq!(
-                    after, before,
-                    "failed decoding must not publish value charges"
-                );
+                assert_eq!(after, before, "failed decoding must not publish value charges");
             } else {
                 assert!(after.0 >= before.0);
                 assert!(after.1 >= before.1);
@@ -328,13 +304,10 @@ pub fn assert_json_budget_invariants(
         let expected = {
             let mut transaction = value_budget.transaction();
             let mut deserializer = serde_json::Deserializer::from_slice(input);
-            let decoded =
-                AccountingJsonValueSeed::new(&mut transaction).deserialize(&mut deserializer);
+            let decoded = AccountingJsonValueSeed::new(&mut transaction).deserialize(&mut deserializer);
             if decoded.is_ok() && deserializer.end().is_ok() && commit_success {
                 let staged = (transaction.used_nodes(), transaction.used_payload_bytes());
-                transaction
-                    .commit()
-                    .expect("fully admitted seed transaction commits");
+                transaction.commit().expect("fully admitted seed transaction commits");
                 staged
             } else {
                 before
@@ -410,28 +383,14 @@ fn limits_from(measured: [usize; DIMENSION_COUNT]) -> JsonDecodeLimits<JsonResou
         .build()
 }
 
-fn assert_single_decode(
-    input: &[u8],
-    exact: [usize; DIMENSION_COUNT],
-    limits: [usize; DIMENSION_COUNT],
-) {
+fn assert_single_decode(input: &[u8], exact: [usize; DIMENSION_COUNT], limits: [usize; DIMENSION_COUNT]) {
     let fits = exact.iter().zip(limits).all(|(used, limit)| *used <= limit);
     let mut decoder = JsonDecoder::with_limits(limits_from(limits));
     let result = decoder.decode_utf8::<IgnoredAny>(input);
-    assert_eq!(
-        result.is_ok(),
-        fits,
-        "exact usage {exact:?}, limits {limits:?}"
-    );
+    assert_eq!(result.is_ok(), fits, "exact usage {exact:?}, limits {limits:?}");
     if fits {
-        assert_eq!(
-            decoder.session().input_budget().unwrap().used(),
-            exact[INPUT]
-        );
-        assert_eq!(
-            decoder.session().value_budget().used_nodes(),
-            Some(exact[NODES])
-        );
+        assert_eq!(decoder.session().input_budget().unwrap().used(), exact[INPUT]);
+        assert_eq!(decoder.session().value_budget().used_nodes(), Some(exact[NODES]));
         assert_eq!(
             decoder.session().value_budget().used_payload_bytes(),
             Some(exact[PAYLOAD_BYTES])
@@ -453,16 +412,10 @@ fn assert_single_decode(
     if dimension == INPUT {
         assert_eq!(decoder.session().input_budget().unwrap().used(), 0);
     } else {
-        assert_eq!(
-            decoder.session().input_budget().unwrap().used(),
-            exact[INPUT]
-        );
+        assert_eq!(decoder.session().input_budget().unwrap().used(), exact[INPUT]);
     }
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
-    assert_eq!(
-        decoder.session().value_budget().used_payload_bytes(),
-        Some(0)
-    );
+    assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(0));
 }
 
 fn resource_for(dimension: usize) -> &'static JsonResource {

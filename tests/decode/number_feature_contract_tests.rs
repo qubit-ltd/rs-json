@@ -106,38 +106,27 @@ fn test_last_wins_number_representations_match_the_active_serde_json_backend() {
             panic!("the result is not a number");
         };
 
-        if text == "-0" {
+        assert_eq!(
+            ordinary_number.as_f64().map(f64::to_bits),
+            expected_number.as_f64().map(f64::to_bits),
+            "number token {text}"
+        );
+        assert_eq!(
+            bounded_number.as_f64().map(f64::to_bits),
+            expected_number.as_f64().map(f64::to_bits),
+            "number token {text}"
+        );
+        if supports_arbitrary_precision() {
             assert_eq!(
-                ordinary_number.as_f64().map(f64::to_bits),
-                Some(negative_zero_bits)
-            );
-            assert_eq!(
-                bounded_number.as_f64().map(f64::to_bits),
-                Some(negative_zero_bits)
-            );
-        } else {
-            assert_eq!(
-                ordinary_number.as_f64().map(f64::to_bits),
-                expected_number.as_f64().map(f64::to_bits),
+                ordinary_number.to_string(),
+                expected_number.to_string(),
                 "number token {text}"
             );
             assert_eq!(
-                bounded_number.as_f64().map(f64::to_bits),
-                expected_number.as_f64().map(f64::to_bits),
+                bounded_number.to_string(),
+                expected_number.to_string(),
                 "number token {text}"
             );
-            if supports_arbitrary_precision() {
-                assert_eq!(
-                    ordinary_number.to_string(),
-                    expected_number.to_string(),
-                    "number token {text}"
-                );
-                assert_eq!(
-                    bounded_number.to_string(),
-                    expected_number.to_string(),
-                    "number token {text}"
-                );
-            }
         }
     }
 }
@@ -146,12 +135,7 @@ fn test_last_wins_number_representations_match_the_active_serde_json_backend() {
 fn test_last_wins_preserve_order_matches_backend_first_insertion_position() {
     let text = r#"{"z":0,"a":1,"z":2}"#;
     let expected: Value = serde_json::from_str(text).expect("the backend accepts this object");
-    let expected_keys: Vec<_> = expected
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
+    let expected_keys: Vec<_> = expected.as_object().unwrap().keys().map(String::as_str).collect();
     let expected_order = if expected_keys == ["z", "a"] {
         vec!["z", "a"]
     } else {
@@ -159,15 +143,10 @@ fn test_last_wins_preserve_order_matches_backend_first_insertion_position() {
     };
 
     let mut decoder = JsonDecoder::unlimited();
-    let ordinary = decoder
-        .decode_value_last_wins_utf8(text.as_bytes())
-        .unwrap();
+    let ordinary = decoder.decode_value_last_wins_utf8(text.as_bytes()).unwrap();
     let ordinary = ordinary.as_value().as_object().unwrap();
     assert_eq!(ordinary.get("z"), Some(&Value::from(2)));
-    assert_eq!(
-        ordinary.keys().map(String::as_str).collect::<Vec<_>>(),
-        expected_order
-    );
+    assert_eq!(ordinary.keys().map(String::as_str).collect::<Vec<_>>(), expected_order);
 
     let mut bounded_decoder = JsonDecoder::unlimited();
     let bounded = bounded_decoder
@@ -175,10 +154,7 @@ fn test_last_wins_preserve_order_matches_backend_first_insertion_position() {
         .unwrap();
     let bounded = bounded.as_value().as_object().unwrap();
     assert_eq!(bounded.get("z"), Some(&Value::from(2)));
-    assert_eq!(
-        bounded.keys().map(String::as_str).collect::<Vec<_>>(),
-        expected_order
-    );
+    assert_eq!(bounded.keys().map(String::as_str).collect::<Vec<_>>(), expected_order);
 }
 
 #[test]
@@ -208,10 +184,7 @@ fn test_unique_key_values_preserve_nested_numbers_and_marker_objects() {
         .into_inner();
     assert_eq!(value["amount"].as_f64(), Some(1.5));
     assert_eq!(value["items"][0].as_f64(), Some(100.0));
-    assert_eq!(
-        value["items"][1].as_f64().map(f64::to_bits),
-        Some((-0.0_f64).to_bits())
-    );
+    assert_eq!(value["items"][1].as_f64().map(f64::to_bits), Some((-0.0_f64).to_bits()));
     assert_eq!(value["marker"]["$serde_json::private::Number"], "1.5");
     assert!(
         JsonDecoder::unlimited()
@@ -239,9 +212,7 @@ fn test_unique_key_values_preserve_raw_marker_objects() {
 fn test_unique_key_values_reject_nested_decoded_duplicate_keys() {
     let error = JsonDecoder::unlimited()
         .with_diagnostic_policy(qubit_json::decode::DiagnosticPolicy::Detailed)
-        .decode_unique_str::<DuplicateKeyRejectingJsonValue>(
-            r#"{"items":[{"amount":1.5,"\u0061mount":2.5}]}"#,
-        )
+        .decode_unique_str::<DuplicateKeyRejectingJsonValue>(r#"{"items":[{"amount":1.5,"\u0061mount":2.5}]}"#)
         .expect_err("decoded duplicate keys must still be rejected");
     assert!(error.to_string().contains("duplicate JSON object key"));
     assert_eq!(error.line(), Some(1));
@@ -288,19 +259,11 @@ fn test_real_number_zero_exponents_and_underflow() {
     ] {
         let number: Number = serde_json::from_str(text).expect(text);
         let value = JsonValueEncoder::new().encode(&number).expect(text);
-        assert_eq!(
-            value.as_f64().expect(text).to_bits(),
-            expected.to_bits(),
-            "{text}"
-        );
+        assert_eq!(value.as_f64().expect(text).to_bits(), expected.to_bits(), "{text}");
 
         let bytes = JsonEncoder::unlimited().to_vec(&number).expect(text);
         let decoded: Value = JsonDecoder::unlimited().decode_utf8(&bytes).expect(text);
-        assert_eq!(
-            decoded.as_f64().expect(text).to_bits(),
-            expected.to_bits(),
-            "{text}"
-        );
+        assert_eq!(decoded.as_f64().expect(text).to_bits(), expected.to_bits(), "{text}");
     }
 }
 
@@ -321,12 +284,7 @@ fn test_json_value_encoder_f32_keys_match_direct_encoding() {
         let probe = FloatKeyProbe(key);
         let projected = JsonValueEncoder::new().encode(&probe).unwrap();
         let direct = JsonEncoder::unlimited().to_vec(&probe).unwrap();
-        assert_eq!(
-            to_vec(&projected).unwrap(),
-            direct,
-            "key bits={:08x}",
-            key.to_bits()
-        );
+        assert_eq!(to_vec(&projected).unwrap(), direct, "key bits={:08x}", key.to_bits());
     }
 }
 
@@ -396,9 +354,7 @@ fn test_private_raw_key_obeys_serde_value_target_semantics() {
 #[test]
 fn test_private_raw_key_preserves_source_accounting_and_root_check() {
     let input = r#"{"$serde_json::private::RawValue":"[1,2,3]"}"#;
-    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
-        .max_nodes(2)
-        .build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder().max_nodes(2).build();
     let mut decoder = JsonDecoder::with_limits(limits);
     let value: Value = decoder.decode_object_str(input).unwrap();
     assert_eq!(value.as_array().unwrap().len(), 3);
@@ -411,9 +367,7 @@ fn test_private_raw_key_can_be_literal_with_unique_key_target() {
         r#"{"$serde_json::private::RawValue":"null"}"#,
         r#"{"$serde_json::private::RawValue":"[1,2,3]"}"#,
     ] {
-        let value: DuplicateKeyRejectingJsonValue = JsonDecoder::unlimited()
-            .decode_utf8(input.as_bytes())
-            .unwrap();
+        let value: DuplicateKeyRejectingJsonValue = JsonDecoder::unlimited().decode_utf8(input.as_bytes()).unwrap();
         let value = value.into_inner();
         assert!(value.is_object());
         assert!(value["$serde_json::private::RawValue"].is_string());
@@ -436,9 +390,7 @@ fn test_seed_entry_points_enforce_the_64_bit_integer_union() {
 
     assert!(
         DuplicateKeyRejectingJsonValueSeed::new()
-            .deserialize(I128Deserializer::<serde_json::Error>::new(
-                i64::MIN as i128 - 1
-            ))
+            .deserialize(I128Deserializer::<serde_json::Error>::new(i64::MIN as i128 - 1))
             .is_err()
     );
 }
@@ -496,8 +448,7 @@ fn test_arbitrary_precision_real_numbers_still_enforce_strict_ranges() {
         return;
     }
     for text in ["1e400", "18446744073709551616"] {
-        let number: Number =
-            serde_json::from_str(text).expect("arbitrary-precision Number must parse");
+        let number: Number = serde_json::from_str(text).expect("arbitrary-precision Number must parse");
         let error = JsonEncoder::unlimited()
             .to_vec(&number)
             .expect_err("ordinary encoding must reject values outside the strict range");
