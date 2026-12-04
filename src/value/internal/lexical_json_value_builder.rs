@@ -295,7 +295,10 @@ impl LexicalJsonValueBuilder {
         match self.frames.last_mut() {
             Some(JsonValueFrame::Array(values)) => values.push(guarded),
             Some(JsonValueFrame::Object {
-                values, positions, pending_key, ..
+                values,
+                positions,
+                pending_key,
+                ..
             }) => {
                 let key = pending_key.take().expect("object value follows key event");
                 if self.last_wins {

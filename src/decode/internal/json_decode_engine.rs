@@ -516,6 +516,11 @@ where
     ///
     /// Every source event remains in the lexical admission transaction even
     /// when its member later replaces an earlier value.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - Complete UTF-8 JSON document to decode.
+    /// * `diagnostic_policy` - Policy controlling retained syntax diagnostics.
     pub(in crate::decode) fn decode_value_last_wins_utf8(
         &mut self,
         input: &[u8],
@@ -541,7 +546,9 @@ where
                 JsonLexicalScanError::Consumer(JsonValueMaterializationError::InvalidNumber { offset }) => {
                     let (line, column) = Self::materialization_error_position(input, offset);
                     JsonDecodeError::materialization(
-                        JsonError::custom(format_args!("invalid strict JSON number at line {line} column {column}")),
+                        JsonError::custom(format_args!(
+                            "invalid strict JSON number at line {line} column {column}"
+                        )),
                         JsonMaterializationErrorReason::InvalidNumber,
                         raw_input_bytes,
                         diagnostic_policy,
@@ -568,7 +575,13 @@ where
             )
         })?;
         attempt.commit().map_err(|source| {
-            JsonDecodeError::budget(source, JsonDecodeStage::Admission, raw_input_bytes, None, diagnostic_policy)
+            JsonDecodeError::budget(
+                source,
+                JsonDecodeStage::Admission,
+                raw_input_bytes,
+                None,
+                diagnostic_policy,
+            )
         })?;
         Ok(value)
     }

@@ -80,14 +80,20 @@ fn test_decode_value_last_wins_keeps_strict_number_range() {
             .decode_value_last_wins_utf8(input)
             .expect_err("last-wins decoding must keep strict numeric limits");
         assert_eq!(error.kind(), JsonDecodeErrorKind::InvalidJson);
-        assert!(error.syntax_error().is_some(), "numeric range failure must retain syntax detail");
+        assert!(
+            error.syntax_error().is_some(),
+            "numeric range failure must retain syntax detail"
+        );
     }
     let lexeme = "0.123456789012345678901234567890";
     let value = JsonDecoder::unlimited()
         .decode_value_last_wins_utf8(lexeme.as_bytes())
         .expect("an in-range fractional lexeme should materialize");
     let expected = serde_json::from_str::<Value>(lexeme).expect("serde_json should admit this number");
-    assert_eq!(value.as_value().as_number().unwrap().to_string(), expected.as_number().unwrap().to_string());
+    assert_eq!(
+        value.as_value().as_number().unwrap().to_string(),
+        expected.as_number().unwrap().to_string()
+    );
 
     let error = JsonDecoder::unlimited()
         .decode_value_last_wins_utf8(b"{\n \"x\":1,\n \"y\": }")

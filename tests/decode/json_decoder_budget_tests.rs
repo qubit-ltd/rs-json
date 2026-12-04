@@ -28,9 +28,7 @@ fn test_last_wins_budget_counts_overwritten_members_and_rolls_back_value() {
         .input_bytes_limit(ResourceLimit::new(JsonResource::InputBytes, 100))
         .value_limits(
             JsonValueLimits::<JsonResource, usize>::builder()
-                .structure_limits(
-                    StructureLimits::builder().nodes_limit(ResourceLimit::new(JsonResource::Nodes, 2)),
-                )
+                .structure_limits(StructureLimits::builder().nodes_limit(ResourceLimit::new(JsonResource::Nodes, 2)))
                 .build(),
         )
         .build();
@@ -49,9 +47,7 @@ fn test_last_wins_obeys_root_inclusive_depth_limit() {
     let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
         .value_limits(
             JsonValueLimits::<JsonResource, usize>::builder()
-                .structure_limits(
-                    StructureLimits::builder().depth_limit(ResourceLimit::new(JsonResource::Depth, 1)),
-                )
+                .structure_limits(StructureLimits::builder().depth_limit(ResourceLimit::new(JsonResource::Depth, 1)))
                 .build(),
         )
         .build();

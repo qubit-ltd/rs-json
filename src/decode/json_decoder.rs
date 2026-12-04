@@ -168,10 +168,7 @@ where
     /// invalid materialization, or configured resource limits. This method
     /// does not change the duplicate-rejecting behavior of
     /// [`Self::decode_value_utf8`].
-    pub fn decode_value_last_wins_utf8(
-        &mut self,
-        input: &[u8],
-    ) -> Result<SafeJsonValue, JsonDecodeError<R, Q>> {
+    pub fn decode_value_last_wins_utf8(&mut self, input: &[u8]) -> Result<SafeJsonValue, JsonDecodeError<R, Q>> {
         self.engine.decode_value_last_wins_utf8(input, self.diagnostic_policy)
     }
 
