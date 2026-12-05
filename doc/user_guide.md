@@ -80,12 +80,13 @@ explicitly with `cargo test --locked --doc --features jcs -- --include-ignored`.
 The external-consumer fixture verifies the same examples without declaring a
 consumer-local feature:
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`.
-The serde_json compatibility matrix also tests this root crate, not a downstream
+The serde_json feature matrix also tests this root crate, not a downstream
 fixture: it runs eight combinations of `jcs`, `serde_json/arbitrary_precision`,
-and `serde_json/preserve_order` against the fixed `1.0.135` historical
-regression sample and the latest resolvable version. The manifest uses the
-`^1.0` requirement and project maintenance updates dependencies to the latest
-available versions; the fixed sample is not a minimum-version guarantee.
+and `serde_json/preserve_order` against the version recorded in the current
+`Cargo.lock`. Each matrix Cargo command uses `--locked`, so it does not switch
+dependency versions or write the lockfile. The manifest uses the `^1.0`
+requirement, and project maintenance updates dependencies to the latest
+available versions.
 
 ```rust
 use qubit_budget::json::JsonDecodeLimits;

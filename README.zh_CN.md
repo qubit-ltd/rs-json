@@ -318,10 +318,10 @@ JCS 编码中，`Budget` 表示值或输出限制拒绝了操作；`WorkingMemor
 
 ## 测试
 
-`--all-features` 覆盖根 crate 自身声明的 feature。兼容矩阵会以根 crate 测试验证
-固定的 `serde_json 1.0.135` 历史回归样本和可解析到的最新版本，各运行 `jcs`、
-`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种组合。manifest 采用 `^1.0` 版本要求，
-项目维护时会将依赖更新到可用的最新版本；固定样本不构成最低版本保证。crate 通过稳定的迭代器接口消费 map 成员。
+`--all-features` 覆盖根 crate 自身声明的 feature。功能矩阵会针对当前 `Cargo.lock` 中
+锁定的 `serde_json` 版本，以根 crate 测试运行 `jcs`、`serde_json/arbitrary_precision`、
+`serde_json/preserve_order` 的八种组合。矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本。
+manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本。crate 通过稳定的迭代器接口消费 map 成员。
 
 ```bash
 # 使用默认 feature 运行单元测试和公开行为集成测试
@@ -337,8 +337,8 @@ cargo test --locked --doc --features jcs -- --include-ignored
 # 验证外部消费者 crate 中的示例；其依赖启用了 jcs
 cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored
 
-# 运行根 crate 的 serde_json 版本 × feature 矩阵（两个版本各八组）
-python3 .infra/ci/check-json-feature-matrix.py --case all
+# 运行根 crate 的 serde_json feature 矩阵（锁定版本下的八组组合）
+python3 .infra/ci/check-json-feature-matrix.py
 
 # 运行本项目检查
 ./.infra/bin/ci-check.sh

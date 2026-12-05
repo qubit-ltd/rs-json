@@ -389,16 +389,16 @@ renderer collection capacity, not an exact heap ceiling.
 
 ## Testing
 
-`--all-features` covers this root crate's declared features. The compatibility
-matrix also runs the root crate tests against the fixed `serde_json 1.0.135`
-historical regression sample and the latest resolvable version, with eight
-combinations of `jcs`, `serde_json/arbitrary_precision`, and
-`serde_json/preserve_order`. The manifest uses the `^1.0` requirement and
-project maintenance updates dependencies to the latest available versions;
-the fixed sample is not a minimum-version guarantee. The crate consumes map
-entries through the stable iterator interface. The `rust,ignore` examples
-require the optional JCS dependency feature; the commands below explicitly run
-them after enabling `jcs`.
+`--all-features` covers this root crate's declared features. The feature matrix
+runs the root crate tests with eight combinations of `jcs`,
+`serde_json/arbitrary_precision`, and `serde_json/preserve_order`, using the
+`serde_json` version already recorded in the current `Cargo.lock`. Each matrix
+command uses `--locked`, so it does not switch dependency versions. The manifest
+uses the `^1.0` requirement, and project maintenance updates dependencies to
+the latest available versions. The crate consumes map entries through the
+stable iterator interface. The `rust,ignore` examples require the optional JCS
+dependency feature; the commands below explicitly run them after enabling
+`jcs`.
 
 ```bash
 # Run unit tests and public behavior integration tests with default features
@@ -414,8 +414,8 @@ cargo test --locked --doc --features jcs -- --include-ignored
 # Verify examples from an external consumer crate; its dependency enables jcs
 cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored
 
-# Run the root-crate serde_json version × feature matrix (two versions × eight combinations)
-python3 .infra/ci/check-json-feature-matrix.py --case all
+# Run the root-crate serde_json feature matrix (eight combinations, locked version)
+python3 .infra/ci/check-json-feature-matrix.py
 
 # Run the project checks for this crate
 ./.infra/bin/ci-check.sh

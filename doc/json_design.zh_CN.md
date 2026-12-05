@@ -213,9 +213,10 @@ binary64 模型，将所有数字（包括整数范围内的值）转为 `f64`�
 JCS Value 构造复用共享 builder，没有独立固定容器上限；包含根值的配置项 `max_depth` 控制准入，深度超限作为
 `Decode` 中的预算错误返回。历史 `JcsDecodeError::MaterializationDepthLimit { limit, line, column }` 变体因源码兼容而保留，
 当前 builder 不会产生该变体。`decode_input` 沿用读取到 EOF 并缓冲完整文档的流程，有限输入上限允许一个不计费的探测字节。
-预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。根 crate 兼容矩阵以
-固定的 serde_json `1.0.135` 历史回归样本和可解析到的最新版本运行 `jcs`、`arbitrary_precision`、`preserve_order`
-的八种组合，测试对象是当前 crate 自身。manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本；固定样本不构成最低版本保证。crate 通过稳定的迭代器接口消费 map 成员。
+预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。根 crate 的 feature 矩阵以当前 `Cargo.lock` 记录的 serde_json 版本运行
+`jcs`、`arbitrary_precision` 和 `preserve_order` 的八种组合，测试对象是当前 crate 自身。
+矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本或改写锁文件。manifest 采用 `^1.0` 版本要求，
+项目维护时会将依赖更新到可用的最新版本。crate 通过稳定的迭代器接口消费 map 成员。
 
 `JsonValueEncoder` 使用同一个 RawValue 物化器，因此真正的 `serde_json::value::RawValue` payload 也遵循同一配置深度契约。
 `InvalidRawValue` 表示严格物化契约拒绝输入，可能涉及重复键、数字约束或深度，并非仅用于语法错误。

@@ -336,14 +336,14 @@ methods return `SafeJsonValue` directly for protected deep-tree ownership.
 The legacy `decode_str`, `decode_utf8`, and `decode_input` methods remain
 available for compatibility and return bare `serde_json::Value`. Pass
 `owner.as_value()` to `JcsEncoder::to_vec` to canonicalize the protected tree.
-The root-crate compatibility matrix runs all eight combinations of `jcs`,
+The root-crate feature matrix runs all eight combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order` against the
-fixed serde_json 1.0.135 historical regression sample and the latest
-resolvable version. The manifest uses the `^1.0` requirement, and project
-maintenance updates dependencies to the latest available versions; the fixed
-sample is not a minimum-version guarantee. The crate consumes map entries
-through the stable iterator interface. Matrix commands target the root crate's
-own unit and integration tests.
+serde_json version recorded in the current `Cargo.lock`. Every matrix Cargo
+command uses `--locked`, so the matrix does not switch dependency versions or
+write the lockfile. The manifest uses the `^1.0` requirement, and project
+maintenance updates dependencies to the latest available versions. The crate
+consumes map entries through the stable iterator interface. Matrix commands
+target the root crate's own unit and integration tests.
 
 The private Number protocol is recognized only by its exact Serde struct name and payload shape. A real object whose key is `$serde_json::private::Number` remains an object. The separate `RawValue` protocol is also recognized and strictly validated. Finite float lexeme lengths use the public
 `serde_json::ser::CompactFormatter` interface, without a direct dependency on

@@ -61,9 +61,9 @@ JCS 示例使用 `rust,ignore` 围栏，因为它们依赖可选 feature；由�
 `cargo test --locked --doc --features jcs -- --include-ignored`。外部消费者 fixture
 也会验证同一批示例，且无需消费者自行声明同名 feature：
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`。
-serde_json 兼容矩阵同样测试根 crate，而非下游 fixture：以固定的 `1.0.135` 历史回归样本和可解析到的最新版本，
-分别运行 `jcs`、`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种组合。manifest 采用 `^1.0`
-版本要求，项目维护时会将依赖更新到可用的最新版本；固定样本不构成最低版本保证。
+serde_json feature 矩阵同样测试根 crate，而非下游 fixture：它读取当前 `Cargo.lock` 中锁定的版本，运行 `jcs`、
+`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种组合。矩阵中的 Cargo 命令都使用
+`--locked`，不会切换依赖版本或改写锁文件。manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本。
 
 ```rust
 use qubit_budget::json::JsonDecodeLimits;
