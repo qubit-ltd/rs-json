@@ -165,6 +165,8 @@ fn test_jcs_encoder_diagnostics_ignore_stderr_failure() {
             .expect("diagnostic stderr failure must not fail a successful render");
         assert_eq!(output.bytes, br#"{"a":1}"#);
         assert!(*flushed.borrow());
+        assert_eq!(encoder.session().output_budget().unwrap().used(), 7);
+        assert_eq!(encoder.session().value_budget().used_nodes(), Some(2));
 
         let (mut prefix, bytes) = output_bytes(3);
         let limits = JsonEncodeLimits::<JsonResource, usize>::builder()
@@ -180,15 +182,18 @@ fn test_jcs_encoder_diagnostics_ignore_stderr_failure() {
         assert_eq!(encoder.session().output_budget().unwrap().used(), 3);
         assert_eq!(encoder.session().value_budget().used_nodes(), Some(0));
 
-        let mut encoder = JcsEncoder::with_limits(
-            JsonEncodeLimits::<JsonResource, usize>::builder().max_nodes(1).build(),
-            4096,
-        );
-        let mut output = SharedOutput(Rc::new(RefCell::new(Vec::new())));
+        let limits = JsonEncodeLimits::<JsonResource, usize>::builder()
+            .max_output_bytes(32)
+            .max_nodes(8)
+            .build();
+        let mut encoder = JcsEncoder::with_limits(limits, 0);
+        let (mut output, bytes) = output_bytes(32);
         let error = encoder
             .write_incremental(&mut output, &serde_json::json!({"a": 1}))
-            .expect_err("renderer budget error must be preserved");
-        assert_eq!(error.kind(), JcsEncodeErrorKind::Budget);
+            .expect_err("renderer working-memory error must be preserved");
+        assert_eq!(error.kind(), JcsEncodeErrorKind::WorkingMemory);
+        assert!(bytes.borrow().is_empty());
+        assert_eq!(encoder.session().output_budget().unwrap().used(), 0);
         assert_eq!(encoder.session().value_budget().used_nodes(), Some(0));
         println!("JCS_DIAGNOSTICS_CHILD_EXECUTED");
         return;
