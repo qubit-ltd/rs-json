@@ -9,6 +9,8 @@
 
 use std::cell::RefCell;
 use std::io;
+#[cfg(all(target_os = "linux", feature = "jcs", feature = "jcs-allocation-diagnostics"))]
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::str::FromStr;
 
@@ -114,6 +116,80 @@ fn output_bytes(limit: usize) -> (PrefixOutput, Rc<RefCell<Vec<u8>>>) {
         },
         bytes,
     )
+}
+
+#[cfg(all(target_os = "linux", feature = "jcs", feature = "jcs-allocation-diagnostics"))]
+struct FlushTrackedOutput {
+    bytes: Vec<u8>,
+    flushed: Rc<RefCell<bool>>,
+}
+
+#[cfg(all(target_os = "linux", feature = "jcs", feature = "jcs-allocation-diagnostics"))]
+impl Output for FlushTrackedOutput {
+    type Item = u8;
+
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+        self.bytes.extend_from_slice(&input[index..index + count]);
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        *self.flushed.borrow_mut() = true;
+        Ok(())
+    }
+}
+
+#[cfg(all(target_os = "linux", feature = "jcs", feature = "jcs-allocation-diagnostics"))]
+#[test]
+fn test_jcs_encoder_diagnostics_ignore_stderr_failure() {
+    const CHILD_MARKER: &str = "JCS_DIAGNOSTICS_SUBPROCESS";
+
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        assert_eq!(std::env::var("JCS_RENDERER_ALLOCATION_DIAGNOSTICS").as_deref(), Ok("1"));
+        assert!(std::io::Write::write_all(&mut std::io::stderr().lock(), b"fd2 probe\n").is_err());
+        std::panic::set_hook(Box::new(|info| println!("child panic: {info}")));
+        let limits = JsonEncodeLimits::<JsonResource, usize>::builder().max_output_bytes(32).max_nodes(8).build();
+        let mut encoder = JcsEncoder::with_limits(limits, 4096);
+        let flushed = Rc::new(RefCell::new(false));
+        let mut output = FlushTrackedOutput { bytes: Vec::new(), flushed: flushed.clone() };
+        encoder.write_incremental(&mut output, &serde_json::json!({"a": 1}))
+            .expect("diagnostic stderr failure must not fail a successful render");
+        assert_eq!(output.bytes, br#"{"a":1}"#);
+        assert!(*flushed.borrow());
+
+        let (mut prefix, bytes) = output_bytes(3);
+        let limits = JsonEncodeLimits::<JsonResource, usize>::builder().max_output_bytes(32).max_nodes(8).build();
+        let mut encoder = JcsEncoder::with_limits(limits, 4096);
+        let error = encoder.write_incremental(&mut prefix, &serde_json::json!({"a": 1}))
+            .expect_err("destination error must remain visible");
+        assert_eq!(error.kind(), JcsEncodeErrorKind::Write);
+        assert_eq!(*bytes.borrow(), br#"{"a"#);
+        assert_eq!(encoder.session().output_budget().unwrap().used(), 3);
+        assert_eq!(encoder.session().value_budget().used_nodes(), Some(0));
+
+        let mut encoder = JcsEncoder::with_limits(
+            JsonEncodeLimits::<JsonResource, usize>::builder().max_nodes(1).build(), 4096);
+        let mut output = SharedOutput(Rc::new(RefCell::new(Vec::new())));
+        let error = encoder.write_incremental(&mut output, &serde_json::json!({"a": 1}))
+            .expect_err("renderer budget error must be preserved");
+        assert_eq!(error.kind(), JcsEncodeErrorKind::Budget);
+        assert_eq!(encoder.session().value_budget().used_nodes(), Some(0));
+        println!("JCS_DIAGNOSTICS_CHILD_EXECUTED");
+        return;
+    }
+
+    if !std::path::Path::new("/dev/full").exists() {
+        eprintln!("skipping stderr failure subprocess: /dev/full is unavailable");
+        return;
+    }
+    let output = Command::new(std::env::current_exe().unwrap())
+        .arg("--exact").arg("encode::jcs_encoder_tests::test_jcs_encoder_diagnostics_ignore_stderr_failure")
+        .arg("--nocapture").env(CHILD_MARKER, "1")
+        .env("JCS_RENDERER_ALLOCATION_DIAGNOSTICS", "1")
+        .stderr(Stdio::from(std::fs::File::options().write(true).open("/dev/full").unwrap()))
+        .output().unwrap();
+    assert!(output.status.success(), "diagnostics subprocess failed: {}", String::from_utf8_lossy(&output.stdout));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("JCS_DIAGNOSTICS_CHILD_EXECUTED"));
 }
 
 #[test]

@@ -108,10 +108,10 @@ impl<'a, 'b> PartialEq<JsonValueRef<'b>> for JsonValueRef<'a> {
 impl Eq for JsonValueRef<'_> {}
 
 impl fmt::Debug for JsonValueRef<'_> {
-    /// Formats the referenced JSON tree using the safe recursive formatting
-    /// bridge.
+    /// Formats the referenced JSON tree using an explicit action stack.
     ///
-    /// Formatting may allocate an explicit work stack for nested values.
+    /// Formatting may allocate auxiliary memory for that stack. If the
+    /// formatter reports an error, formatting stops and propagates that error.
     ///
     /// # Parameters
     ///
