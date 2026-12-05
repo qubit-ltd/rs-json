@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 if os.name == "nt":
     import msvcrt
@@ -130,8 +130,8 @@ def project_lock(project_root: Path) -> Iterator[None]:
 
 
 @contextmanager
-def restore_lockfile(project_root: Path, temp_root: Path) -> Iterator[None]:
-    """Back up only Cargo.lock externally and restore its exact bytes on exit."""
+def restore_lockfile(project_root: Path, temp_root: Path) -> Iterator[Callable[[], None]]:
+    """Restore Cargo.lock unless it changed after the matrix's final update."""
     project_root = project_root.resolve()
     temp_root = temp_root.resolve()
     if temp_root.is_relative_to(project_root):
@@ -142,9 +142,20 @@ def restore_lockfile(project_root: Path, temp_root: Path) -> Iterator[None]:
     original = lockfile.read_bytes()
     original_mode = lockfile.stat().st_mode
     backup.write_bytes(original)
+    expected = original
+
+    def record_expected() -> None:
+        nonlocal expected
+        expected = lockfile.read_bytes()
+
     try:
-        yield
+        yield record_expected
     finally:
+        current = lockfile.read_bytes()
+        if current != expected:
+            raise RuntimeError(
+                "Cargo.lock changed outside the feature matrix; preserving the concurrent edit"
+            )
         lockfile.write_bytes(backup.read_bytes())
         os.chmod(lockfile, original_mode)
 
@@ -176,7 +187,7 @@ def run_case(
         target_dir = cargo_target_dir(temp_root)
 
     manifest = project_root / "Cargo.toml"
-    with project_lock(project_root), restore_lockfile(project_root, temp_root):
+    with project_lock(project_root), restore_lockfile(project_root, temp_root) as record_expected:
         environment = dict(os.environ)
         environment["CARGO_TARGET_DIR"] = str(target_dir)
 
@@ -199,6 +210,7 @@ def run_case(
         if case == "minimum":
             update.extend(("--precise", BASELINE_SERDE_JSON))
         run(update, env=environment)
+        record_expected()
 
         resolved_version, resolved_source = resolved_serde_json(manifest, env=environment)
         if resolved_source != original_source:
