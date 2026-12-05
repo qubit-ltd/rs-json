@@ -884,8 +884,7 @@ impl Input for ZeroTerminatingInput {
             _ => {
                 let tail = b" true";
                 let copied = (tail.len() - self.tail_offset).min(count);
-                output[index..index + copied]
-                    .copy_from_slice(&tail[self.tail_offset..self.tail_offset + copied]);
+                output[index..index + copied].copy_from_slice(&tail[self.tail_offset..self.tail_offset + copied]);
                 self.tail_offset += copied;
                 Ok(copied)
             }
@@ -909,8 +908,8 @@ fn test_json_decoder_stream_first_zero_ends_document() {
     assert_eq!(input.reads, 2, "reading must stop at the first zero count");
     let mut tail = [0; 5];
     let tail_capacity = tail.len();
-    let count = unsafe { input.read_unchecked(&mut tail, 0, tail_capacity) }
-        .expect("the unread tail must remain available");
+    let count =
+        unsafe { input.read_unchecked(&mut tail, 0, tail_capacity) }.expect("the unread tail must remain available");
     assert_eq!(&tail[..count], b" true");
 
     let limits = JsonDecodeLimits::<JsonResource, usize>::builder()

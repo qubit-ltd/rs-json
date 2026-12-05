@@ -1257,10 +1257,10 @@ where
     ///
     /// # Parameters
     ///
-    /// * `input` - Input source whose first zero-length read marks the
-    ///   document end, subject to its configured budget. The caller must
-    ///   provide a reliable end-of-document boundary; inputs that can
-    ///   temporarily make no progress must be framed or aggregated first.
+    /// * `input` - Input source whose first zero-length read marks the document
+    ///   end, subject to its configured budget. The caller must provide a
+    ///   reliable end-of-document boundary; inputs that can temporarily make no
+    ///   progress must be framed or aggregated first.
     /// * `diagnostic_policy` - Policy for retaining input-derived error detail.
     ///
     /// # Returns

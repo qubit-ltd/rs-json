@@ -7,9 +7,9 @@
 // =============================================================================
 //! Accounts for auxiliary capacities held by the JCS renderer.
 
-use std::mem::size_of;
 #[cfg(feature = "jcs-allocation-diagnostics")]
 use std::io::Write;
+use std::mem::size_of;
 
 use super::jcs_reserve_error::JcsReserveError;
 use crate::encode::JcsWorkingMemoryError;

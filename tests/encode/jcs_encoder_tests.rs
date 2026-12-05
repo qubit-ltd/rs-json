@@ -10,7 +10,9 @@
 use std::cell::RefCell;
 use std::io;
 #[cfg(all(target_os = "linux", feature = "jcs", feature = "jcs-allocation-diagnostics"))]
-use std::process::{Command, Stdio};
+use std::process::Command;
+#[cfg(all(target_os = "linux", feature = "jcs", feature = "jcs-allocation-diagnostics"))]
+use std::process::Stdio;
 use std::rc::Rc;
 use std::str::FromStr;
 
@@ -148,19 +150,30 @@ fn test_jcs_encoder_diagnostics_ignore_stderr_failure() {
         assert_eq!(std::env::var("JCS_RENDERER_ALLOCATION_DIAGNOSTICS").as_deref(), Ok("1"));
         assert!(std::io::Write::write_all(&mut std::io::stderr().lock(), b"fd2 probe\n").is_err());
         std::panic::set_hook(Box::new(|info| println!("child panic: {info}")));
-        let limits = JsonEncodeLimits::<JsonResource, usize>::builder().max_output_bytes(32).max_nodes(8).build();
+        let limits = JsonEncodeLimits::<JsonResource, usize>::builder()
+            .max_output_bytes(32)
+            .max_nodes(8)
+            .build();
         let mut encoder = JcsEncoder::with_limits(limits, 4096);
         let flushed = Rc::new(RefCell::new(false));
-        let mut output = FlushTrackedOutput { bytes: Vec::new(), flushed: flushed.clone() };
-        encoder.write_incremental(&mut output, &serde_json::json!({"a": 1}))
+        let mut output = FlushTrackedOutput {
+            bytes: Vec::new(),
+            flushed: flushed.clone(),
+        };
+        encoder
+            .write_incremental(&mut output, &serde_json::json!({"a": 1}))
             .expect("diagnostic stderr failure must not fail a successful render");
         assert_eq!(output.bytes, br#"{"a":1}"#);
         assert!(*flushed.borrow());
 
         let (mut prefix, bytes) = output_bytes(3);
-        let limits = JsonEncodeLimits::<JsonResource, usize>::builder().max_output_bytes(32).max_nodes(8).build();
+        let limits = JsonEncodeLimits::<JsonResource, usize>::builder()
+            .max_output_bytes(32)
+            .max_nodes(8)
+            .build();
         let mut encoder = JcsEncoder::with_limits(limits, 4096);
-        let error = encoder.write_incremental(&mut prefix, &serde_json::json!({"a": 1}))
+        let error = encoder
+            .write_incremental(&mut prefix, &serde_json::json!({"a": 1}))
             .expect_err("destination error must remain visible");
         assert_eq!(error.kind(), JcsEncodeErrorKind::Write);
         assert_eq!(*bytes.borrow(), br#"{"a"#);
@@ -168,9 +181,12 @@ fn test_jcs_encoder_diagnostics_ignore_stderr_failure() {
         assert_eq!(encoder.session().value_budget().used_nodes(), Some(0));
 
         let mut encoder = JcsEncoder::with_limits(
-            JsonEncodeLimits::<JsonResource, usize>::builder().max_nodes(1).build(), 4096);
+            JsonEncodeLimits::<JsonResource, usize>::builder().max_nodes(1).build(),
+            4096,
+        );
         let mut output = SharedOutput(Rc::new(RefCell::new(Vec::new())));
-        let error = encoder.write_incremental(&mut output, &serde_json::json!({"a": 1}))
+        let error = encoder
+            .write_incremental(&mut output, &serde_json::json!({"a": 1}))
             .expect_err("renderer budget error must be preserved");
         assert_eq!(error.kind(), JcsEncodeErrorKind::Budget);
         assert_eq!(encoder.session().value_budget().used_nodes(), Some(0));
@@ -183,12 +199,21 @@ fn test_jcs_encoder_diagnostics_ignore_stderr_failure() {
         return;
     }
     let output = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact").arg("encode::jcs_encoder_tests::test_jcs_encoder_diagnostics_ignore_stderr_failure")
-        .arg("--nocapture").env(CHILD_MARKER, "1")
+        .arg("--exact")
+        .arg("encode::jcs_encoder_tests::test_jcs_encoder_diagnostics_ignore_stderr_failure")
+        .arg("--nocapture")
+        .env(CHILD_MARKER, "1")
         .env("JCS_RENDERER_ALLOCATION_DIAGNOSTICS", "1")
-        .stderr(Stdio::from(std::fs::File::options().write(true).open("/dev/full").unwrap()))
-        .output().unwrap();
-    assert!(output.status.success(), "diagnostics subprocess failed: {}", String::from_utf8_lossy(&output.stdout));
+        .stderr(Stdio::from(
+            std::fs::File::options().write(true).open("/dev/full").unwrap(),
+        ))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "diagnostics subprocess failed: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
     assert!(String::from_utf8_lossy(&output.stdout).contains("JCS_DIAGNOSTICS_CHILD_EXECUTED"));
 }
 
