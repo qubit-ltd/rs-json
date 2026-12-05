@@ -206,7 +206,7 @@ binary64 模型，将所有数字（包括整数范围内的值）转为 `f64`�
 原始 `NumberBytes`，再校验范围，因此预算错误优先。crate 自身不启用 serde_json `arbitrary_precision`；但若其他依赖启用该 feature，仍会处理精确的私有 `Number` struct 协议。普通 map 即使有同名键也仍是对象。
 模型对照和配置示例见 [JSON 数字契约](number_contract.zh_CN.md)。
 
-上述表示说明适用于受控拥有型值构造，包括唯一值解码和 validated `Preserve`：`-0` 表示为浮点负零；`ExactSafeInteger` 则将其转换为整数 `0`。typed 目标的最终表示仍由目标类型及启用的 Serde feature 决定。
+上述表示说明适用于受控拥有型值构造，包括唯一值解码和 validated `Preserve`：这些路径会将 `-0` 明确构造为浮点负零；`ExactSafeInteger` 则将其转换为整数 `0`。typed 目标的最终表示仍由目标类型及启用的 Serde feature 决定。两个 last-wins 入口先按严格规则校验源数字词法，再由当前启用的 `serde_json` 后端构造 `Number`；带容器上限的入口复用相同表示路径，因此不承诺 last-wins 对 `-0` 采用固定表示。
 
 `JcsDecoder` 复用词法准入、session 与事务：第一遍完整扫描并计量，第二遍通过词法事件同步构造 Value，
 不收集整份事件数组。事件 builder 在插入前按反转义后的键字符串检查重复项，不执行 Unicode 规范化。
@@ -214,11 +214,8 @@ JCS Value 构造复用共享 builder，没有独立固定容器上限；包含�
 `Decode` 中的预算错误返回。历史 `JcsDecodeError::MaterializationDepthLimit { limit, line, column }` 变体因源码兼容而保留，
 当前 builder 不会产生该变体。`decode_input` 沿用读取到 EOF 并缓冲完整文档的流程，有限输入上限允许一个不计费的探测字节。
 预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。根 crate 兼容矩阵以
-`serde_json 1.0.135` 和可解析到的最新版本运行 `jcs`、`arbitrary_precision`、`preserve_order`
-的八种组合，测试对象是当前 crate 自身。兼容基线 `1.0.135` 提供所需的
-`float_roundtrip`、`raw_value` 和 `unbounded_depth` feature；crate 通过稳定的迭代器接口消费 map 成员。
-manifest 要求 serde_json 1.0.135 或兼容的后续
-1.x 版本。若现有锁文件需要更新，请先运行 `cargo update -p serde_json`，再执行 locked 检查；若显式版本约束不兼容，须先放宽该约束。使用最低版本不需要启用 `arbitrary_precision` 或 `preserve_order`。
+固定的 serde_json `1.0.135` 历史回归样本和可解析到的最新版本运行 `jcs`、`arbitrary_precision`、`preserve_order`
+的八种组合，测试对象是当前 crate 自身。manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本；固定样本不构成最低版本保证。crate 通过稳定的迭代器接口消费 map 成员。
 
 `JsonValueEncoder` 使用同一个 RawValue 物化器，因此真正的 `serde_json::value::RawValue` payload 也遵循同一配置深度契约。
 `InvalidRawValue` 表示严格物化契约拒绝输入，可能涉及重复键、数字约束或深度，并非仅用于语法错误。
@@ -236,7 +233,7 @@ manifest 要求 serde_json 1.0.135 或兼容的后续
 
 `SafeJsonValue` 拥有一个 `serde_json::Value`，并通过受保护的迭代式操作执行复制、相等比较和清理，避免这些 owner 操作受树深度的递归调用影响。它不设置精确堆内存上限，也不改变调用方 Serde 目标自身的递归行为。
 
-其通用 `Deserialize` 实现消费 Serde 事件并保护部分构造的值，但没有源 token 来源信息。特别是，map 事件无法区分字面对象和 `serde_json` 的私有任意精度数字协议，因此都作为普通对象处理。依赖启用 `arbitrary_precision` 时，直接桥接 JSON 数字得到的形态可能与未启用时不同。若从 JSON 文本解码并需要文本 decoder 的数字模型，请用 `JsonDecoder::decode_value_str` 或对应的 UTF-8/reader 入口；该路径能识别私有 struct 协议，同时保留使用同名键的字面对象。
+普通拥有型文本入口 `decode_value_str`、`decode_value_utf8` 和 `decode_value_input` 会让 scanner、validated consumer 与值 builder 消费源 token，因此能区分数字词法和使用私有标记名的字面对象键。`SafeJsonValue` 通用 `Deserialize` 实现消费 Serde 事件并保护部分构造的值，但事件没有源 token 来源信息；map 事件无法区分字面对象和 `serde_json` 的私有任意精度数字协议，因此都作为普通对象处理。依赖启用 `arbitrary_precision` 时，直接桥接 JSON 数字得到的形态可能与未启用时不同。编码和 `JsonValueEncoder` 投影则从 Serde struct 事件的名称与 payload 形状识别私有协议，不依赖源文本。
 
 `JsonValueRef<'a>` 是对 `&'a Value` 的 `Copy` 借用视图。构造时既不复制也不遍历值树。`Eq` 和 `Debug` 使用 owner
 的显式工作栈只读操作；`Debug` 是 Rust 诊断格式，不是 JSON 文本。序列化与 `SafeJsonValue` 共用带栈增长保护的
