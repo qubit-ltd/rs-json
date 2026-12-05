@@ -8,6 +8,8 @@
 //! Accounts for auxiliary capacities held by the JCS renderer.
 
 use std::mem::size_of;
+#[cfg(feature = "jcs-allocation-diagnostics")]
+use std::io::Write;
 
 use super::jcs_reserve_error::JcsReserveError;
 use crate::encode::JcsWorkingMemoryError;
@@ -190,7 +192,8 @@ impl JcsWorkingMemory {
     #[cfg(feature = "jcs-allocation-diagnostics")]
     pub(super) fn report_diagnostics(&self, success: bool) {
         if std::env::var_os("JCS_RENDERER_ALLOCATION_DIAGNOSTICS").is_some() {
-            eprintln!(
+            let _ = writeln!(
+                std::io::stderr().lock(),
                 "JCS_RENDERER status={} stack_growths={} stack_replacements={} stack_requested_bytes={} stack_max_actual_bytes={} object_growths={} object_requested_bytes={} object_max_actual_bytes={}",
                 if success { "success" } else { "failure" },
                 self.stack_growth_count,
