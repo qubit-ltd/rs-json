@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -20,13 +21,16 @@ matrix = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(matrix)
 
 
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+
+
 def metadata(
-    version: str = "1.0.135",
+    version: str,
     root_name: str = "qubit-json",
-    source: str = "registry+https://github.com/rust-lang/crates.io-index",
+    source: str = REGISTRY,
 ) -> str:
-    root_id = f"path+file:///tmp/project#qubit-json@0.12.0"
-    serde_id = f"registry+https://github.com/rust-lang/crates.io-index#serde_json@{version}"
+    root_id = "path+file:///tmp/project#qubit-json@0.12.0"
+    serde_id = f"{REGISTRY}#serde_json@{version}"
     return json.dumps(
         {
             "packages": [
@@ -51,40 +55,19 @@ def metadata(
 
 class JsonFeatureMatrixTests(unittest.TestCase):
     def make_project(self, root: Path) -> None:
-        for relative in matrix.COPIED_PATHS:
-            path = root / relative
-            if relative in {"src", "tests", "benches", "doc"}:
-                path.mkdir(parents=True, exist_ok=True)
-                (path / "marker.txt").write_text(relative)
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("locked bytes" if relative == "Cargo.lock" else relative)
-        (root / ".git").mkdir()
-        (root / ".git" / "marker").write_text("must not copy")
-        (root / "target").mkdir()
-        (root / "target" / "marker").write_text("must not copy")
+        root.mkdir(parents=True)
+        (root / "Cargo.toml").write_text('[package]\nname = "qubit-json"\n')
+        (root / "Cargo.lock").write_bytes(b"original lock bytes\n")
+        (root / "src").mkdir()
+        (root / "src" / "marker.rs").write_text("must stay in the source tree")
 
-    def completed(self, command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        if command[1] == "metadata":
-            return subprocess.CompletedProcess(command, 0, metadata(), "")
-        return subprocess.CompletedProcess(command, 0, "", "")
+    def test_script_has_no_source_copy_path(self) -> None:
+        source = SCRIPT.read_text()
+        self.assertNotIn("copytree", source)
+        self.assertNotIn("copy_project", source)
+        self.assertFalse(hasattr(matrix, "copy_project"))
 
-    def test_copy_project_includes_required_inputs_and_preserves_lock(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "project"
-            destination = Path(temporary) / "copy"
-            self.make_project(root)
-            original_lock = (root / "Cargo.lock").read_bytes()
-
-            matrix.copy_project(root, destination)
-
-            self.assertEqual((destination / "Cargo.lock").read_bytes(), original_lock)
-            self.assertTrue((destination / "README.zh_CN.md").is_file())
-            self.assertTrue((destination / "doc" / "marker.txt").is_file())
-            self.assertFalse((destination / ".git").exists())
-            self.assertFalse((destination / "target").exists())
-
-    def test_cargo_target_dir_uses_nonempty_override_and_temporary_fallback(self) -> None:
+    def test_cargo_target_dir_uses_override_and_temporary_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             temp_root = Path(temporary) / "matrix"
             configured = Path(temporary) / "shared-target"
@@ -98,124 +81,148 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                     expected = configured if value else temp_root / "target"
                     self.assertEqual(matrix.cargo_target_dir(temp_root), expected)
 
-    def test_minimum_and_latest_entry_points_pass_target_dir_to_cargo_children(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            configured = str(Path(temporary) / "shared-target")
+    def test_main_runs_both_cases_from_project_root(self) -> None:
+        calls: list[tuple[str, Path, Path, Path]] = []
 
-            for case in ("minimum", "latest"):
-                with self.subTest(case=case), patch.dict(matrix.os.environ, {"CARGO_TARGET_DIR": configured}), patch.object(
-                    sys, "argv", [str(SCRIPT), "--case", case]
-                ), patch.object(matrix, "copy_project"), patch.object(
-                    matrix.subprocess, "run", side_effect=self.completed
-                ) as mocked_run:
-                    matrix.main()
+        def record(case: str, root: Path, temporary: Path, target: Path) -> None:
+            calls.append((case, root, temporary, target))
 
-                commands = [call.args[0] for call in mocked_run.call_args_list]
-                self.assertEqual(sum(command[1] == "metadata" for command in commands), 2)
-                self.assertEqual(sum(command[1] == "update" for command in commands), 1)
-                self.assertEqual(sum(command[1] == "test" for command in commands), 8)
-                for call in mocked_run.call_args_list:
-                    self.assertEqual(call.kwargs["env"]["CARGO_TARGET_DIR"], configured)
+        configured = str(Path(tempfile.gettempdir()) / "matrix-target")
+        with (
+            patch.dict(os.environ, {"CARGO_TARGET_DIR": configured}),
+            patch.object(sys, "argv", [str(SCRIPT)]),
+            patch.object(matrix, "run_case", side_effect=record),
+        ):
+            matrix.main()
 
-    def test_minimum_and_latest_entry_points_use_temp_target_when_unset_or_empty(self) -> None:
-        for case in ("minimum", "latest"):
-            for value in (None, ""):
-                with self.subTest(case=case, value=value), patch.dict(matrix.os.environ):
-                    if value is None:
-                        matrix.os.environ.pop("CARGO_TARGET_DIR", None)
-                    else:
-                        matrix.os.environ["CARGO_TARGET_DIR"] = value
-                    with patch.object(sys, "argv", [str(SCRIPT), "--case", case]), patch.object(
-                        matrix, "copy_project"
-                    ), patch.object(
-                        matrix.subprocess, "run", side_effect=self.completed
-                    ) as mocked_run:
-                        matrix.main()
+        self.assertEqual([call[0] for call in calls], ["minimum", "latest"])
+        for _, root, temporary, target in calls:
+            self.assertEqual(root, SCRIPT.parents[2])
+            self.assertFalse(temporary.is_relative_to(root))
+            self.assertEqual(target, Path(configured))
 
-                    target_dirs = {
-                        call.kwargs["env"]["CARGO_TARGET_DIR"]
-                        for call in mocked_run.call_args_list
-                    }
-                    self.assertEqual(len(target_dirs), 1)
-                    target_dir = Path(target_dirs.pop())
-                    self.assertEqual(target_dir.name, "target")
-                    self.assertTrue(target_dir.parent.name.startswith("qubit-json-feature-matrix-"))
-
-    def test_two_cases_run_root_manifest_and_all_eight_feature_sets(self) -> None:
+    def test_two_versions_run_all_eight_feature_sets_on_root_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"
-            temp_root = Path(temporary) / "matrix"
-            root.mkdir()
+            temp_root = Path(temporary) / "matrix-temp"
             temp_root.mkdir()
             self.make_project(root)
+            lockfile = root / "Cargo.lock"
+            original_lock = lockfile.read_bytes()
+            current_version = "1.0.154"
+            resolved_versions: list[str] = []
 
-            caller_target = str(Path(temporary) / "caller-target")
-            with (
-                patch.dict(os.environ, {"CARGO_TARGET_DIR": caller_target}),
-                patch.object(matrix.subprocess, "run", side_effect=self.completed) as mocked_run,
-            ):
-                matrix.run_case("minimum", root, temp_root)
-                matrix.run_case("latest", root, temp_root)
-                for call in mocked_run.call_args_list:
-                    environment = call.kwargs.get("env")
-                    effective_env = os.environ if environment is None else environment
-                    self.assertEqual(effective_env.get("CARGO_TARGET_DIR"), caller_target)
-
-            commands = [call.args[0] for call in mocked_run.call_args_list]
-            updates = [command for command in commands if len(command) > 1 and command[1] == "update"]
-            tests = [command for command in commands if len(command) > 1 and command[1] == "test"]
-            self.assertEqual(len(updates), 2)
-            self.assertEqual(len(tests), 16)
-            self.assertIn("--precise", updates[0])
-            self.assertNotIn("--precise", updates[1])
-            for command in updates + tests:
+            def completed(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                nonlocal current_version
                 manifest = Path(command[command.index("--manifest-path") + 1])
-                self.assertEqual(manifest.name, "Cargo.toml")
-                self.assertNotIn("jcs_feature_unification", str(manifest))
-            self.assertTrue(all("--lib" in command and "tests" in command for command in tests))
-            observed_features = [
+                self.assertEqual(manifest, root / "Cargo.toml")
+                if command[1] == "metadata":
+                    resolved_versions.append(current_version)
+                    return subprocess.CompletedProcess(command, 0, metadata(current_version), "")
+                if command[1] == "update":
+                    current_version = "1.0.135" if "--precise" in command else "1.0.154"
+                    lockfile.write_bytes(f"updated to {current_version}".encode())
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            commands: list[list[str]] = []
+
+            def record(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                commands.append(command)
+                return completed(command, **kwargs)
+
+            with patch.object(matrix.subprocess, "run", side_effect=record):
+                matrix.run_case("minimum", root, temp_root)
+                self.assertEqual(lockfile.read_bytes(), original_lock)
+                current_version = "1.0.154"
+                matrix.run_case("latest", root, temp_root)
+
+            self.assertEqual(lockfile.read_bytes(), original_lock)
+            self.assertEqual((root / "src" / "marker.rs").read_text(), "must stay in the source tree")
+            self.assertEqual(
+                resolved_versions,
+                ["1.0.154", "1.0.135", "1.0.154", "1.0.154"],
+            )
+            updates = [command for command in commands if command[1] == "update"]
+            tests = [command for command in commands if command[1] == "test"]
+            self.assertEqual(len(updates), 2)
+            self.assertIn("--precise", updates[0])
+            self.assertEqual(updates[0][updates[0].index("--precise") + 1], "1.0.135")
+            self.assertNotIn("--precise", updates[1])
+            self.assertEqual(len(tests), 16)
+            for command in tests:
+                self.assertEqual(
+                    Path(command[command.index("--manifest-path") + 1]), root / "Cargo.toml"
+                )
+                self.assertIn("--lib", command)
+                self.assertIn("tests", command)
+            features = [
                 command[command.index("--features") + 1] if "--features" in command else ""
                 for command in tests
             ]
-            self.assertEqual(observed_features[:8], list(matrix.FEATURE_SETS))
-            self.assertEqual(observed_features[8:], list(matrix.FEATURE_SETS))
+            self.assertEqual(features[:8], list(matrix.FEATURE_SETS))
+            self.assertEqual(features[8:], list(matrix.FEATURE_SETS))
 
-    def test_update_must_preserve_the_serde_json_source(self) -> None:
+    def test_lockfile_is_restored_when_a_matrix_command_fails(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"
-            temp_root = Path(temporary) / "matrix"
-            root.mkdir()
+            temp_root = Path(temporary) / "matrix-temp"
             temp_root.mkdir()
             self.make_project(root)
-            metadata_calls = 0
+            lockfile = root / "Cargo.lock"
+            original_lock = lockfile.read_bytes()
 
-            def change_source(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                nonlocal metadata_calls
+            def fail_test(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
                 if command[1] == "metadata":
-                    metadata_calls += 1
-                    source = (
-                        "path+file:///tmp/serde_json"
-                        if metadata_calls == 2
-                        else "registry+https://github.com/rust-lang/crates.io-index"
-                    )
-                    return subprocess.CompletedProcess(command, 0, metadata(source=source), "")
+                    return subprocess.CompletedProcess(command, 0, metadata("1.0.135"), "")
+                if command[1] == "update":
+                    lockfile.write_bytes(b"modified by update")
+                if command[1] == "test":
+                    raise subprocess.CalledProcessError(101, command)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
-            with patch.object(matrix.subprocess, "run", side_effect=change_source):
-                with self.assertRaisesRegex(RuntimeError, "changed serde_json source"):
+            with patch.object(matrix.subprocess, "run", side_effect=fail_test):
+                with self.assertRaises(subprocess.CalledProcessError):
                     matrix.run_case("minimum", root, temp_root)
+
+            self.assertEqual(lockfile.read_bytes(), original_lock)
+
+    def test_lockfile_is_restored_on_sigint_and_sigterm(self) -> None:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=signum), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "project"
+                temp_root = Path(temporary) / "matrix-temp"
+                temp_root.mkdir()
+                self.make_project(root)
+                lockfile = root / "Cargo.lock"
+                original_lock = lockfile.read_bytes()
+
+                with self.assertRaisesRegex(InterruptedError, str(signum)):
+                    with matrix.restore_lockfile_on_termination():
+                        with matrix.restore_lockfile(root, temp_root):
+                            lockfile.write_bytes(b"partially updated")
+                            handler = signal.getsignal(signum)
+                            handler(signum, None)
+
+                self.assertEqual(lockfile.read_bytes(), original_lock)
+
+    def test_backup_directory_must_be_outside_project(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "project"
+            self.make_project(root)
+            with self.assertRaisesRegex(ValueError, "outside the project source tree"):
+                with matrix.restore_lockfile(root, root / "temporary"):
+                    self.fail("an in-project backup must be rejected")
 
     def test_path_override_is_rejected_before_version_update(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"
-            temp_root = Path(temporary) / "matrix"
-            root.mkdir()
+            temp_root = Path(temporary) / "matrix-temp"
             temp_root.mkdir()
             self.make_project(root)
 
             def path_source(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
                 return subprocess.CompletedProcess(
-                    command, 0, metadata(source="path+file:///tmp/serde_json"), ""
+                    command, 0, metadata("1.0.154", source="path+file:///tmp/serde_json"), ""
                 )
 
             with patch.object(matrix.subprocess, "run", side_effect=path_source) as mocked_run:
@@ -225,41 +232,18 @@ class JsonFeatureMatrixTests(unittest.TestCase):
             self.assertEqual(mocked_run.call_count, 1)
             self.assertEqual(mocked_run.call_args.args[0][1], "metadata")
 
-    def test_metadata_must_resolve_the_configured_baseline(self) -> None:
+    def test_baseline_case_requires_exact_version(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"
-            temp_root = Path(temporary) / "matrix"
-            root.mkdir()
+            temp_root = Path(temporary) / "matrix-temp"
             temp_root.mkdir()
             self.make_project(root)
 
-            with patch.object(
-                matrix.subprocess,
-                "run",
-                side_effect=lambda command, **kwargs: subprocess.CompletedProcess(
-                    command, 0, metadata("1.0.134"), ""
-                ) if command[1] == "metadata" else subprocess.CompletedProcess(command, 0, "", ""),
-            ):
+            def wrong_version(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                return subprocess.CompletedProcess(command, 0, metadata("1.0.134"), "")
+
+            with patch.object(matrix.subprocess, "run", side_effect=wrong_version):
                 with self.assertRaisesRegex(RuntimeError, "expected test baseline 1.0.135"):
-                    matrix.run_case("minimum", root, temp_root)
-
-    def test_failed_test_command_propagates(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "project"
-            temp_root = Path(temporary) / "matrix"
-            root.mkdir()
-            temp_root.mkdir()
-            self.make_project(root)
-
-            def fail_test(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-                if command[1] == "test":
-                    raise subprocess.CalledProcessError(101, command)
-                if command[1] == "metadata":
-                    return subprocess.CompletedProcess(command, 0, metadata(), "")
-                return subprocess.CompletedProcess(command, 0, "", "")
-
-            with patch.object(matrix.subprocess, "run", side_effect=fail_test):
-                with self.assertRaises(subprocess.CalledProcessError):
                     matrix.run_case("minimum", root, temp_root)
 
 

@@ -71,14 +71,8 @@ use super::internal::MutChildCursor;
 /// let mut value = Value::Null;
 /// assert!(mutator.process(&mut value, &mut Visitor).is_ok());
 /// ```
-pub struct JsonTreeMutator<
-    'input_transaction,
-    'input_budget,
-    'output_transaction,
-    'output_budget,
-    R,
-    Q,
-> where
+pub struct JsonTreeMutator<'input_transaction, 'input_budget, 'output_transaction, 'output_budget, R, Q>
+where
     Q: ResourceQuantity,
 {
     /// Transaction receiving the complete original-tree charges.
@@ -154,11 +148,7 @@ where
     ///
     /// Propagates a panic from the visitor. Advancing traversal depth panics
     /// only if a materialized tree depth exceeds the range of `usize`.
-    pub fn process<V>(
-        &mut self,
-        root: &mut Value,
-        visitor: &mut V,
-    ) -> Result<(), JsonTreeMutateError<R, Q, V::Error>>
+    pub fn process<V>(&mut self, root: &mut Value, visitor: &mut V) -> Result<(), JsonTreeMutateError<R, Q, V::Error>>
     where
         V: JsonTreeMutVisitor,
     {
@@ -215,10 +205,10 @@ where
             },
         )?;
         let mut stack = Vec::new();
-        if control == JsonTreeControl::Descend {
-            if let Some(cursor) = MutChildCursor::new(root) {
-                stack.push((cursor, 1usize));
-            }
+        if control == JsonTreeControl::Descend
+            && let Some(cursor) = MutChildCursor::new(root)
+        {
+            stack.push((cursor, 1usize));
         }
         while let Some((cursor, parent_depth)) = stack.last_mut() {
             let Some((child, location)) = cursor.next() else {
@@ -229,10 +219,10 @@ where
                 .checked_add(1)
                 .expect("a materialized JSON tree cannot have usize::MAX nesting depth");
             let control = visitor.visit(child, JsonTreeContext { depth, location })?;
-            if control == JsonTreeControl::Descend {
-                if let Some(cursor) = MutChildCursor::new(child) {
-                    stack.push((cursor, depth));
-                }
+            if control == JsonTreeControl::Descend
+                && let Some(cursor) = MutChildCursor::new(child)
+            {
+                stack.push((cursor, depth));
             }
         }
         Ok(())

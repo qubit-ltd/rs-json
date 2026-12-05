@@ -51,9 +51,7 @@ fn test_budget_harness_handles_cumulative_exhaustion_and_optional_counters() {
             .build();
         assert_json_budget_invariants(br#"["x"]"#, 64, limits);
     }
-    let limits = JsonValueLimits::<JsonResource, usize>::builder()
-        .max_depth(4)
-        .build();
+    let limits = JsonValueLimits::<JsonResource, usize>::builder().max_depth(4).build();
     assert_json_budget_invariants(b"null", 4, limits);
     let limits = JsonValueLimits::<JsonResource, usize>::builder()
         .max_nodes(64)
@@ -131,13 +129,7 @@ fn test_budget_fuzz_entry_keeps_invalid_and_noncanonical_payload_paths() {
 
 #[test]
 fn test_budget_reference_handles_numeric_storage_and_strict_domain() {
-    for payload in [
-        b"1.5".as_slice(),
-        b"1e2",
-        b"-0",
-        b"18446744073709551616",
-        b"1e400",
-    ] {
+    for payload in [b"1.5".as_slice(), b"1e2", b"-0", b"18446744073709551616", b"1e400"] {
         let mut input = vec![0_u8; CONTROL_BYTES];
         input.extend_from_slice(payload);
         assert_json_budget_fuzz_input(&input);
@@ -187,9 +179,7 @@ fn test_budget_cumulative_input_node_and_payload_accounting() {
         .max_payload_bytes(1)
         .build();
     let mut decoder = JsonDecoder::with_limits(limits);
-    decoder
-        .decode_utf8::<IgnoredAny>(input)
-        .expect("first value fits");
+    decoder.decode_utf8::<IgnoredAny>(input).expect("first value fits");
     let error = decoder
         .decode_utf8::<IgnoredAny>(input)
         .expect_err("cumulative nodes reject the second value");
@@ -203,14 +193,8 @@ fn test_budget_cumulative_input_node_and_payload_accounting() {
         &JsonResource::Nodes
     );
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(2));
-    assert_eq!(
-        decoder.session().value_budget().used_payload_bytes(),
-        Some(1)
-    );
-    assert_eq!(
-        decoder.session().input_budget().unwrap().used(),
-        input.len() * 2
-    );
+    assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(1));
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len() * 2);
 
     let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
         .max_input_bytes(input.len())
@@ -218,22 +202,14 @@ fn test_budget_cumulative_input_node_and_payload_accounting() {
         .max_payload_bytes(8)
         .build();
     let mut decoder = JsonDecoder::with_limits(limits);
-    decoder
-        .decode_utf8::<IgnoredAny>(input)
-        .expect("first value fits");
+    decoder.decode_utf8::<IgnoredAny>(input).expect("first value fits");
     let error = decoder
         .decode_utf8::<IgnoredAny>(input)
         .expect_err("cumulative input rejects the second value");
     assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
-    assert_eq!(
-        decoder.session().input_budget().unwrap().used(),
-        input.len()
-    );
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(2));
-    assert_eq!(
-        decoder.session().value_budget().used_payload_bytes(),
-        Some(1)
-    );
+    assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(1));
 }
 
 fn decode_with_limits(
@@ -302,15 +278,9 @@ fn test_last_wins_entry_points_match_literal_key_oracle_and_source_accounting() 
         }
         .expect("all source members fit the budgets");
         assert_eq!(actual.as_value(), &expected);
-        assert_eq!(
-            decoder.session().input_budget().unwrap().used(),
-            input.len()
-        );
+        assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
         assert_eq!(decoder.session().value_budget().used_nodes(), Some(4));
-        assert_eq!(
-            decoder.session().value_budget().used_payload_bytes(),
-            Some(13)
-        );
+        assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(13));
     }
 }
 
@@ -323,8 +293,7 @@ fn test_last_wins_source_container_peak_survives_duplicate_replacement() {
         input.extend(std::iter::repeat_n(b']', array_layers));
         input.extend_from_slice(br#", "\u006b":0}"#);
 
-        let (value, metrics) =
-            parse_literal_value_with_metrics(&input).expect("duplicate document parses");
+        let (value, metrics) = parse_literal_value_with_metrics(&input).expect("duplicate document parses");
         assert_eq!(value, serde_json::json!({"k": 0}));
         assert_eq!(metrics.container_peak, expected_peak);
         assert_eq!(metrics.nodes, array_layers + 3);
@@ -336,14 +305,10 @@ fn test_last_wins_source_container_peak_survives_duplicate_replacement() {
         set_exact_cap(&mut header, expected_peak);
         // The helper accepts the JSON payload directly; its control argument
         // selects exact source budgets and a cap equal to the peak.
-        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(
-            &input, &header,
-        );
+        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(&input, &header);
 
         set_exact_cap(&mut header, expected_peak - 1);
-        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(
-            &input, &header,
-        );
+        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(&input, &header);
     }
 }
 
@@ -356,9 +321,7 @@ fn test_last_wins_each_positive_source_budget_and_one_short_boundary() {
         pair[0] = 2;
     }
     set_exact_cap(&mut exact, metrics.container_peak);
-    qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(
-        input, &exact,
-    );
+    qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(input, &exact);
 
     for dimension in 0..9 {
         let measured = [
@@ -372,15 +335,10 @@ fn test_last_wins_each_positive_source_budget_and_one_short_boundary() {
             metrics.number_bytes,
             metrics.payload_bytes,
         ];
-        assert!(
-            measured[dimension] > 0,
-            "dimension {dimension} must have positive use"
-        );
+        assert!(measured[dimension] > 0, "dimension {dimension} must have positive use");
         let mut one_short = exact;
         one_short[dimension * 2] = 1;
-        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(
-            input, &one_short,
-        );
+        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(input, &one_short);
     }
 
     // The overwritten source value still contributes to the key/string
@@ -395,9 +353,7 @@ fn test_last_wins_each_positive_source_budget_and_one_short_boundary() {
     for dimension in [2, 6, 8] {
         let mut one_short = exact;
         one_short[dimension * 2] = 1;
-        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(
-            repeated, &one_short,
-        );
+        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control(repeated, &one_short);
     }
 }
 
@@ -441,15 +397,9 @@ fn test_last_wins_low_caps_preserve_error_priority_and_rollback() {
         }
         .expect_err("the third source entry exceeds the entry limit");
         assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
-        assert_eq!(
-            decoder.session().input_budget().unwrap().used(),
-            input.len()
-        );
+        assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
         assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
-        assert_eq!(
-            decoder.session().value_budget().used_payload_bytes(),
-            Some(0)
-        );
+        assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(0));
     }
 
     let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
@@ -470,15 +420,9 @@ fn test_last_wins_low_caps_preserve_error_priority_and_rollback() {
         error.materialization_error_reason(),
         Some(JsonMaterializationErrorReason::ContainerLimit { limit: 0 })
     );
-    assert_eq!(
-        decoder.session().input_budget().unwrap().used(),
-        input.len()
-    );
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
-    assert_eq!(
-        decoder.session().value_budget().used_payload_bytes(),
-        Some(0)
-    );
+    assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(0));
 }
 
 #[test]
@@ -502,15 +446,9 @@ fn test_last_wins_replaced_member_limits_and_input_limit_roll_back_values() {
         }
         .expect_err("replaced source string remains charged");
         assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
-        assert_eq!(
-            decoder.session().input_budget().unwrap().used(),
-            input.len()
-        );
+        assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
         assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
-        assert_eq!(
-            decoder.session().value_budget().used_payload_bytes(),
-            Some(0)
-        );
+        assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(0));
     }
 
     let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
@@ -525,8 +463,5 @@ fn test_last_wins_replaced_member_limits_and_input_limit_roll_back_values() {
     assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
     assert_eq!(decoder.session().input_budget().unwrap().used(), 0);
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
-    assert_eq!(
-        decoder.session().value_budget().used_payload_bytes(),
-        Some(0)
-    );
+    assert_eq!(decoder.session().value_budget().used_payload_bytes(), Some(0));
 }

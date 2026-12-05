@@ -4,27 +4,18 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
-import shutil
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Iterator
 
 
 BASELINE_SERDE_JSON = "1.0.135"
 SERDE_JSON_REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
-COPIED_PATHS = (
-    "Cargo.toml",
-    "Cargo.lock",
-    "src",
-    "tests",
-    "benches",
-    "README.md",
-    "README.zh_CN.md",
-    "doc",
-    "LICENSE",
-)
 FEATURE_SETS = (
     "",
     "jcs",
@@ -100,17 +91,41 @@ def require_crates_io_source(source: str | None) -> None:
         )
 
 
-def copy_project(project_root: Path, destination: Path) -> None:
-    for relative in COPIED_PATHS:
-        source = project_root / relative
-        target = destination / relative
-        if source.is_dir():
-            shutil.copytree(source, target)
-        elif source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-        else:
-            raise FileNotFoundError(f"required matrix input is missing: {source}")
+@contextmanager
+def restore_lockfile(project_root: Path, temp_root: Path) -> Iterator[None]:
+    """Back up only Cargo.lock externally and restore its exact bytes on exit."""
+    project_root = project_root.resolve()
+    temp_root = temp_root.resolve()
+    if temp_root.is_relative_to(project_root):
+        raise ValueError("matrix backup directory must be outside the project source tree")
+
+    lockfile = project_root / "Cargo.lock"
+    backup = temp_root / "Cargo.lock.backup"
+    original = lockfile.read_bytes()
+    original_mode = lockfile.stat().st_mode
+    backup.write_bytes(original)
+    try:
+        yield
+    finally:
+        lockfile.write_bytes(backup.read_bytes())
+        os.chmod(lockfile, original_mode)
+
+
+@contextmanager
+def restore_lockfile_on_termination() -> Iterator[None]:
+    """Turn termination signals into exceptions so lockfile cleanup can run."""
+    previous = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
+
+    def terminate(signum: int, _frame: object) -> None:
+        raise InterruptedError(f"feature matrix interrupted by signal {signum}")
+
+    try:
+        for signum in previous:
+            signal.signal(signum, terminate)
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def run_case(
@@ -122,12 +137,8 @@ def run_case(
     if target_dir is None:
         target_dir = cargo_target_dir(temp_root)
 
-    case_parent = temp_root / case
-    case_parent.mkdir()
-    with tempfile.TemporaryDirectory(prefix=f"{case}-", dir=case_parent) as temporary:
-        case_root = Path(temporary)
-        copy_project(project_root, case_root)
-        manifest = case_root / "Cargo.toml"
+    manifest = project_root / "Cargo.toml"
+    with restore_lockfile(project_root, temp_root):
         environment = dict(os.environ)
         environment["CARGO_TARGET_DIR"] = str(target_dir)
 
@@ -202,8 +213,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="qubit-json-feature-matrix-") as temporary:
         temp_root = Path(temporary)
         target_dir = cargo_target_dir(temp_root)
-        for case in cases:
-            run_case(case, project_root, temp_root, target_dir)
+        with restore_lockfile_on_termination():
+            for case in cases:
+                run_case(case, project_root, temp_root, target_dir)
 
 
 if __name__ == "__main__":

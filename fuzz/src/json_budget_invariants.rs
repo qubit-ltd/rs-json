@@ -124,11 +124,7 @@ pub fn assert_last_wins_differential_with_control(input: &[u8], control: &[u8; C
         return;
     };
     let source_usage = source_usage(metrics, input.len());
-    assert_last_wins_transaction_basics(
-        input,
-        control,
-        Some((&expected, source_usage, metrics.container_peak)),
-    );
+    assert_last_wins_transaction_basics(input, control, Some((&expected, source_usage, metrics.container_peak)));
 }
 
 fn assert_last_wins_transaction_basics(
@@ -152,8 +148,7 @@ fn assert_last_wins_transaction_basics(
             |(_, exact, peak)| {
                 let mut selected = exact;
                 for (dimension, used) in selected.iter_mut().enumerate() {
-                    let raw =
-                        u16::from_le_bytes([control[dimension * 2], control[dimension * 2 + 1]]);
+                    let raw = u16::from_le_bytes([control[dimension * 2], control[dimension * 2 + 1]]);
                     *used = select_budget_limit(raw, *used);
                 }
                 let input_limit = selected[INPUT];
@@ -168,24 +163,13 @@ fn assert_last_wins_transaction_basics(
         } else {
             decoder.decode_value_last_wins_utf8(input)
         };
-        let expected_input = if input_limit >= input.len() {
-            input.len()
-        } else {
-            0
-        };
-        assert_eq!(
-            decoder.session().input_budget().unwrap().used(),
-            expected_input
-        );
+        let expected_input = if input_limit >= input.len() { input.len() } else { 0 };
+        assert_eq!(decoder.session().input_budget().unwrap().used(), expected_input);
         if let Some((expected, exact, peak)) = oracle {
-            let resource_shortfall = exact
-                .iter()
-                .zip(selected)
-                .any(|(used, limit)| *used > limit);
+            let resource_shortfall = exact.iter().zip(selected).any(|(used, limit)| *used > limit);
             let cap_shortfall = bounded && cap.is_some_and(|cap| cap < peak);
             if resource_shortfall {
-                let error =
-                    result.expect_err("a source resource above its selected limit must reject");
+                let error = result.expect_err("a source resource above its selected limit must reject");
                 assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
                 assert_eq!(usage(decoder.session().value_budget()), before);
             } else if cap_shortfall {
@@ -200,10 +184,7 @@ fn assert_last_wins_transaction_basics(
             } else {
                 let actual = result.expect("all source resources and container cap fit");
                 assert_literal_values_equal(actual.as_value(), expected);
-                assert_eq!(
-                    decoder.session().value_budget().used_nodes(),
-                    Some(exact[NODES])
-                );
+                assert_eq!(decoder.session().value_budget().used_nodes(), Some(exact[NODES]));
                 assert_eq!(
                     decoder.session().value_budget().used_payload_bytes(),
                     Some(exact[PAYLOAD_BYTES])
