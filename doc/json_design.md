@@ -124,14 +124,17 @@ the opening byte of the first over-limit container. If
 `ContainerLimit { limit }` is returned, the ordinary error kind stays `Deserialize`, and
 `JsonDecodeError::materialization_error_reason()` exposes the structured reason.
 
-Numbers are validated from source lexemes before construction. Fractional and
-exponent forms must be finite under the ordinary contract; `-0` becomes floating
-negative zero in the controlled value builder. When
-`serde_json/arbitrary_precision` is enabled, accepted long fractional values
-can retain their `Number` representation instead of being forced through a
-finite `f64`. These entry points use the shared builder and do not implicitly
-reject duplicates; use `decode_value_utf8` or the unique-key APIs when rejection
-is required.
+Numbers are checked against the ordinary strict source-lexeme rules before
+construction. Fractional and exponent forms must be finite; the active
+`serde_json` backend then constructs each `Number`, including when
+`serde_json/arbitrary_precision` is enabled. Accepted long fractional values
+may therefore retain the backend's `Number` representation. The bounded and
+unbounded last-wins methods use this same representation path. They do not
+promise a particular representation for `-0`; floating negative zero is
+promised only on controlled construction paths that explicitly create it, such
+as unique-value decoding and validated `Preserve`. These entry points use the
+shared builder and do not implicitly reject duplicates; use
+`decode_value_utf8` or the unique-key APIs when rejection is required.
 
 ## Normalizing facade
 
@@ -333,17 +336,14 @@ methods return `SafeJsonValue` directly for protected deep-tree ownership.
 The legacy `decode_str`, `decode_utf8`, and `decode_input` methods remain
 available for compatibility and return bare `serde_json::Value`. Pass
 `owner.as_value()` to `JcsEncoder::to_vec` to canonicalize the protected tree.
-The root-crate compatibility matrix runs all eight combinations of `jcs`,
-`serde_json/arbitrary_precision`, and `serde_json/preserve_order` against
-serde_json 1.0.135 and the latest resolvable version. Version 1.0.135 is the
-compatibility baseline and provides the required `float_roundtrip`, `raw_value`,
-and `unbounded_depth` features. The crate
+The root-crate feature matrix runs all eight combinations of `jcs`,
+`serde_json/arbitrary_precision`, and `serde_json/preserve_order` against the
+serde_json version recorded in the current `Cargo.lock`. Every matrix Cargo
+command uses `--locked`, so the matrix does not switch dependency versions or
+write the lockfile. The manifest uses the `^1.0` requirement, and project
+maintenance updates dependencies to the latest available versions. The crate
 consumes map entries through the stable iterator interface. Matrix commands
-target the root crate's own unit and integration tests. The manifest requires
-serde_json 1.0.135 or a compatible later 1.x release. If an existing lockfile
-needs updating, run `cargo update -p serde_json` before locked checks. An
-explicit incompatible version constraint must first be relaxed. Using this
-minimum does not require `arbitrary_precision` or `preserve_order`.
+target the root crate's own unit and integration tests.
 
 The private Number protocol is recognized only by its exact Serde struct name and payload shape. A real object whose key is `$serde_json::private::Number` remains an object. The separate `RawValue` protocol is also recognized and strictly validated. Finite float lexeme lengths use the public
 `serde_json::ser::CompactFormatter` interface, without a direct dependency on
@@ -356,7 +356,11 @@ and cleanup through guarded iterative operations. This protects those owner
 operations from recursive tree depth; it does not impose an exact heap limit
 or change the recursion behavior of a caller's Serde target.
 
-Its generic `Deserialize` implementation consumes Serde events and protects
+The ordinary owned text methods `decode_value_str`, `decode_value_utf8`, and
+`decode_value_input` pass source tokens through the scanner, validated
+consumer, and value builder. This preserves the distinction between number
+lexemes and literal object keys that happen to use private marker names. The
+generic `Deserialize` implementation consumes Serde events and protects
 partially built values, but it has no source-token provenance. In particular,
 a map-shaped event cannot be identified as either a literal object or
 `serde_json`'s private arbitrary-precision number protocol. Such events remain
@@ -372,8 +376,11 @@ work-stack read operations; `Debug` is Rust diagnostic output, not JSON text.
 Serialization uses the same stack-growing Serde bridge as `SafeJsonValue`.
 The bridge protects its own recursive traversal, while the selected serializer
 can still impose depth limits or perform recursive work outside that
-protection; serialization failures propagate from the backend. This does not
-promise allocation-free serialization or an exact memory bound. The view does
+protection; serialization failures propagate from the backend. Encoding and
+`JsonValueEncoder` projection recognize private protocols from Serde struct
+events and validate their names and payload shapes; this does not depend on
+source-token provenance. This does not promise allocation-free serialization
+or an exact memory bound. The view does
 not control destruction of the borrowed tree. It has no independent cleanup,
 mutation, deserialization, or budget behavior.
 O(1) construction therefore does not imply allocation-free comparison or

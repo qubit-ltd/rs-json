@@ -158,13 +158,15 @@ where
     /// Repeated source members are all charged against value limits. Replacing
     /// a value retains the key's original position when the selected
     /// `serde_json::Map` backend preserves insertion order. Keys are compared
-    /// after JSON unescaping, without Unicode normalization. All source members
-    /// are charged against value limits, including members later replaced; the
-    /// value charge commits only if the complete decode succeeds. Accepted raw
-    /// input charges remain consumed if decoding later fails. Number tokens are
-    /// materialized from validated source lexemes, including when
-    /// `serde_json/arbitrary_precision` is enabled; `-0` is represented as
-    /// floating-point negative zero by controlled value construction.
+    /// after JSON unescaping, without Unicode normalization. Every source
+    /// member is charged against value limits, including members later
+    /// replaced; value usage commits only if the complete decode succeeds.
+    /// Accepted raw input charges remain consumed if decoding later fails.
+    /// Number lexemes pass the ordinary strict source checks before the active
+    /// `serde_json` backend constructs each `Number`, including with
+    /// `serde_json/arbitrary_precision`. This method does not promise a fixed
+    /// representation for `-0`; its representation follows the active backend
+    /// and feature combination.
     ///
     /// # Parameters
     ///
@@ -189,7 +191,9 @@ where
     /// Keys are matched after JSON unescaping, and the last value replaces
     /// earlier values. Every source member is charged against value limits,
     /// including replaced members; value usage commits only on success, while
-    /// accepted raw input charges remain consumed after failure.
+    /// accepted raw input charges remain consumed after failure. Number lexemes
+    /// follow the same strict source checks and active-backend `Number`
+    /// construction as [`Self::decode_value_last_wins_utf8`].
     ///
     /// The cap counts simultaneously open arrays and objects, including a
     /// container root. It is independent of the root-inclusive structural

@@ -297,8 +297,89 @@ fn test_last_wins_source_container_peak_survives_duplicate_replacement() {
         assert_eq!(value, serde_json::json!({"k": 0}));
         assert_eq!(metrics.container_peak, expected_peak);
         assert_eq!(metrics.nodes, array_layers + 3);
-        assert_last_wins_differential(&input);
+        let mut header = [0_u8; CONTROL_BYTES];
+        for pair in header.chunks_exact_mut(2) {
+            pair[0] = 2;
+            pair[1] = 0;
+        }
+        set_exact_payload_budget(&mut header);
+        // The helper accepts the JSON payload directly; its control argument
+        // selects exact source budgets while the explicit cap reaches the oracle
+        // unchanged.
+        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control_and_cap(
+            &input,
+            &header,
+            expected_peak,
+        );
+
+        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control_and_cap(
+            &input,
+            &header,
+            expected_peak - 1,
+        );
     }
+}
+
+#[test]
+fn test_last_wins_each_positive_source_budget_and_one_short_boundary() {
+    let input = br#"{"a":[1],"b":"x","n":12}"#;
+    let (_, metrics) = parse_literal_value_with_metrics(input).expect("in-domain source parses");
+    let mut exact = [0_u8; CONTROL_BYTES];
+    for pair in exact.chunks_exact_mut(2) {
+        pair[0] = 2;
+    }
+    set_exact_payload_budget(&mut exact);
+    qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control_and_cap(
+        input,
+        &exact,
+        metrics.container_peak,
+    );
+
+    for dimension in 0..9 {
+        let measured = [
+            input.len(),
+            metrics.value_depth,
+            metrics.nodes,
+            metrics.sequence_items,
+            metrics.map_entries,
+            metrics.key_bytes,
+            metrics.string_bytes,
+            metrics.number_bytes,
+            metrics.payload_bytes,
+        ];
+        assert!(measured[dimension] > 0, "dimension {dimension} must have positive use");
+        let mut one_short = exact;
+        one_short[dimension * 2] = 1;
+        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control_and_cap(
+            input,
+            &one_short,
+            metrics.container_peak,
+        );
+    }
+
+    // The overwritten source value still contributes to the key/string
+    // resource limits even though it is absent from the resulting Value.
+    let repeated = br#"{"k":[["long prior value"]],"k":0}"#;
+    let (_, metrics) = parse_literal_value_with_metrics(repeated).expect("duplicate source parses");
+    let mut exact = [0_u8; CONTROL_BYTES];
+    for pair in exact.chunks_exact_mut(2) {
+        pair[0] = 2;
+    }
+    set_exact_payload_budget(&mut exact);
+    for dimension in [2, 6, 8] {
+        let mut one_short = exact;
+        one_short[dimension * 2] = 1;
+        qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control_and_cap(
+            repeated,
+            &one_short,
+            metrics.container_peak,
+        );
+    }
+}
+
+fn set_exact_payload_budget(control: &mut [u8; CONTROL_BYTES]) {
+    control[16] = 2;
+    control[17] = 0;
 }
 
 #[test]

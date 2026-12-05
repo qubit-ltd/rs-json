@@ -62,7 +62,7 @@ while developing against unpublished changes:
 [dependencies]
 qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
-serde_json = "1.0.135"
+serde_json = "1.0"
 ```
 
 Add `serde = { version = "1.0", features = ["derive"] }` when the application
@@ -80,16 +80,13 @@ explicitly with `cargo test --locked --doc --features jcs -- --include-ignored`.
 The external-consumer fixture verifies the same examples without declaring a
 consumer-local feature:
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`.
-The serde_json compatibility matrix also tests this root crate, not a downstream
+The serde_json feature matrix also tests this root crate, not a downstream
 fixture: it runs eight combinations of `jcs`, `serde_json/arbitrary_precision`,
-and `serde_json/preserve_order` against baseline `1.0.135` and the latest
-resolvable version. The minimum baseline is 1.0.135, which provides the
-required `float_roundtrip`, `raw_value`, and `unbounded_depth` features. The
-manifest requires serde_json 1.0.135 or a
-compatible later 1.x release. If an existing lockfile needs updating, run
-`cargo update -p serde_json` before locked checks. An explicit incompatible
-version constraint must first be relaxed. The minimum does not require
-`arbitrary_precision` or `preserve_order`.
+and `serde_json/preserve_order` against the version recorded in the current
+`Cargo.lock`. Each matrix Cargo command uses `--locked`, so it does not switch
+dependency versions or write the lockfile. The manifest uses the `^1.0`
+requirement, and project maintenance updates dependencies to the latest
+available versions.
 
 ```rust
 use qubit_budget::json::JsonDecodeLimits;
@@ -259,7 +256,7 @@ Enable the optional `jcs` feature and give `JcsEncoder` a constructed
 ```toml
 [dependencies]
 qubit-json = { version = "0.13", features = ["jcs"] }
-serde_json = "1.0.135"
+serde_json = "1.0"
 ```
 
 The application can then canonicalize a value before passing its bytes to its
@@ -973,6 +970,13 @@ and related value limits, even when its value is later replaced; value-budget
 usage is staged and rolls back if decoding fails. Accepted original input bytes
 are accounted separately and remain charged after a later failure.
 
+Both methods validate number lexemes against the ordinary strict source rules,
+then construct `Number` through the active `serde_json` backend. The bounded
+method uses the same representation path. In particular, `-0` follows the
+active backend and feature combination; the last-wins contract does not promise
+a fixed representation for it. See the [number contract](number_contract.md)
+for the documented backend observations.
+
 The optional `max_containers` counts simultaneously open arrays and objects,
 including a container root; it is independent of root-inclusive structural
 `max_depth`, which is checked during lexical admission; the container cap is
@@ -1516,7 +1520,9 @@ possible rounding. See the [number contract](number_contract.md).
   keys (see [Duplicate object keys](#duplicate-object-keys)); the legacy
   `DepthLimit { limit }` reason remains for source compatibility but is not
   produced by the shared builder; configured `max_depth` failures use `Budget`;
-  `InvalidNumber` identifies a defensive number-materialization failure. Save
+  `ContainerLimit { limit }` identifies the bounded last-wins container cap
+  (see the [last-wins example](#duplicate-object-keys)); `InvalidNumber`
+  identifies a defensive number-materialization failure. Save
   this reason before calling `into_source()`. If it is `None`,
   then investigate the target schema, custom seed, or Serde construction
   protection. Typed-deserialization behavior is separate from JCS Value

@@ -116,6 +116,29 @@ struct PanickingVisitor {
     panic_after: usize,
 }
 
+/// Replaces one object child and records exact preorder callback locations.
+#[derive(Default)]
+struct OrderedReplacementVisitor {
+    visits: Vec<(usize, String)>,
+}
+
+impl JsonTreeMutVisitor for OrderedReplacementVisitor {
+    type Error = std::convert::Infallible;
+
+    fn visit(&mut self, value: &mut Value, context: JsonTreeContext<'_>) -> Result<JsonTreeControl, Self::Error> {
+        let location = match context.location {
+            JsonTreeLocation::Root => "root".to_owned(),
+            JsonTreeLocation::ArrayElement { index } => format!("index:{index}"),
+            JsonTreeLocation::ObjectValue { key } => format!("key:{key}"),
+        };
+        self.visits.push((context.depth, location.clone()));
+        if context.depth == 2 && location == "key:replace" {
+            *value = json!({"replacement_b": null, "replacement_a": null});
+        }
+        Ok(JsonTreeControl::Descend)
+    }
+}
+
 /// Replaces nested object and array children while recording later visits.
 #[derive(Default)]
 struct StructuralReplacementVisitor {
@@ -411,6 +434,43 @@ fn test_process_continues_after_nested_child_structure_replacement() {
             .count(),
         1
     );
+}
+
+/// Verifies replacement children are visited before the original object's next
+/// sibling with exact root-inclusive depths and backend-native key order.
+#[test]
+fn test_process_visits_replacement_children_then_original_siblings_in_native_order() {
+    let mut input_budget = measured_limits().budget();
+    let mut output_budget = measured_limits().budget();
+    let mut input = input_budget.transaction();
+    let mut output = output_budget.transaction();
+    let mut value = json!({"replace": true, "sibling": null});
+    let root_order = value
+        .as_object()
+        .expect("fixture root is an object")
+        .keys()
+        .map(|key| key.to_owned())
+        .collect::<Vec<_>>();
+    let replacement_order = json!({"replacement_b": null, "replacement_a": null})
+        .as_object()
+        .expect("replacement fixture is an object")
+        .keys()
+        .map(|key| key.to_owned())
+        .collect::<Vec<_>>();
+    let mut expected = vec![(1, "root".to_owned())];
+    for key in &root_order {
+        expected.push((2, format!("key:{key}")));
+        if key == "replace" {
+            expected.extend(replacement_order.iter().map(|key| (3, format!("key:{key}"))));
+        }
+    }
+    let mut visitor = OrderedReplacementVisitor::default();
+
+    JsonTreeMutator::new(&mut input, &mut output)
+        .process(&mut value, &mut visitor)
+        .expect("replacement traversal should complete");
+
+    assert_eq!(visitor.visits, expected);
 }
 
 /// Verifies nested structural mutations remain observable when output
