@@ -911,9 +911,14 @@ fn test_json_decoder_stream_fixture_honors_read_count() {
         assert_eq!(input.read(&mut byte).expect("the prefix byte must be readable"), 1);
         assert_eq!(byte[0], *expected);
     }
-    assert_eq!(input.read(&mut byte).expect("the fixture must expose its zero count"), 0);
+    assert_eq!(
+        input.read(&mut byte).expect("the fixture must expose its zero count"),
+        0
+    );
     let mut tail = [0; 5];
-    let count = input.read(&mut tail).expect("the tail must remain readable after zero progress");
+    let count = input
+        .read(&mut tail)
+        .expect("the tail must remain readable after zero progress");
     assert_eq!(count, tail.len());
     assert_eq!(&tail, b" true");
 }
