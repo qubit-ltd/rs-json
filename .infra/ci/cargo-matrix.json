@@ -8,14 +8,9 @@
       "features": []
     },
     {
-      "name": "qubit-budget-minimum",
+      "name": "all-features",
       "commands": ["test"],
-      "allFeatures": true,
-      "dependency": {
-        "name": "qubit-budget",
-        "resolution": "precise",
-        "version": "0.10.0"
-      }
+      "allFeatures": true
     }
   ]
 }

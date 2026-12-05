@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tomllib
 import unittest
 from pathlib import Path
@@ -19,6 +20,30 @@ class JsonDependencyPolicyTests(unittest.TestCase):
 
         self.assertEqual(runtime_requirement, "^1.0")
         self.assertEqual(dev_requirement, runtime_requirement)
+
+    def test_cargo_matrix_uses_current_resolution_without_dependency_switching(self) -> None:
+        matrix = json.loads((PROJECT_ROOT / ".infra/ci/cargo-matrix.json").read_text())
+
+        checks = matrix["checks"]
+        self.assertEqual(
+            checks,
+            [
+                {
+                    "name": "default-strict",
+                    "commands": ["check", "clippy"],
+                    "defaultFeatures": True,
+                    "features": [],
+                },
+                {
+                    "name": "all-features",
+                    "commands": ["test"],
+                    "allFeatures": True,
+                },
+            ],
+        )
+        for check in checks:
+            with self.subTest(check=check["name"]):
+                self.assertNotIn("dependency", check)
 
 
 if __name__ == "__main__":
