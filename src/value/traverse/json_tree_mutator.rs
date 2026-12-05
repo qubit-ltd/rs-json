@@ -9,25 +9,24 @@
 //!
 //! # Mutable traversal safety
 //!
-//! The caller's exclusive root borrow outlives the complete frame stack. The
-//! visitor borrow for a node ends before a cursor over that node is created.
-//! Traversal then suspends every ancestor cursor while processing one child,
-//! pops that child before advancing the parent, and never dereferences an
-//! ancestor while a descendant is active. Visitors may replace the current
-//! `Value`, but after descent begins they cannot change an ancestor array
-//! length, object key set, or backing allocation. These rules are the safety
-//! contract for the internal `NonNull` pointers and lifetime-erased object
-//! iterator.
+//! Each stack entry owns an iterator whose lifetime borrows one container in
+//! the exclusively borrowed root. A yielded child borrow lasts for the tree
+//! lifetime, so its descendants can be borrowed while ancestor iterators stay
+//! suspended in the stack. Visitors may replace the current value; borrowed
+//! container iterators prevent structural changes to ancestors until traversal
+//! finishes. No raw pointers or erased lifetimes are needed.
 
 use qubit_budget::ResourceQuantity;
 use qubit_budget::json::JsonValueTransaction;
 use serde_json::Value;
 
+use super::JsonTreeContext;
 use super::JsonTreeControl;
+use super::JsonTreeLocation;
 use super::JsonTreeMutVisitor;
 use super::JsonTreeMutateError;
 use super::JsonTreeReader;
-use super::internal::MutFrame;
+use super::internal::MutChildCursor;
 
 /// Mutates a JSON tree between independent input and output transactions.
 ///
@@ -72,8 +71,14 @@ use super::internal::MutFrame;
 /// let mut value = Value::Null;
 /// assert!(mutator.process(&mut value, &mut Visitor).is_ok());
 /// ```
-pub struct JsonTreeMutator<'input_transaction, 'input_budget, 'output_transaction, 'output_budget, R, Q>
-where
+pub struct JsonTreeMutator<
+    'input_transaction,
+    'input_budget,
+    'output_transaction,
+    'output_budget,
+    R,
+    Q,
+> where
     Q: ResourceQuantity,
 {
     /// Transaction receiving the complete original-tree charges.
@@ -144,7 +149,16 @@ where
     /// callback failure, or [`JsonTreeMutateError::OutputBudget`] after a
     /// complete mutation whose result is rejected. Visitor and output failures
     /// retain mutations already made to `root`.
-    pub fn process<V>(&mut self, root: &mut Value, visitor: &mut V) -> Result<(), JsonTreeMutateError<R, Q, V::Error>>
+    ///
+    /// # Panics
+    ///
+    /// Propagates a panic from the visitor. Advancing traversal depth panics
+    /// only if a materialized tree depth exceeds the range of `usize`.
+    pub fn process<V>(
+        &mut self,
+        root: &mut Value,
+        visitor: &mut V,
+    ) -> Result<(), JsonTreeMutateError<R, Q, V::Error>>
     where
         V: JsonTreeMutVisitor,
     {
@@ -159,11 +173,10 @@ where
 
     /// Runs mutable visitor callbacks without budget side effects.
     ///
-    /// An explicit frame stack visits each node before its children. The
-    /// visitor may replace the current value or skip its descendants; its first
-    /// error stops traversal and is returned to the caller. Parent cursors
-    /// remain suspended while a child frame is active, preserving the
-    /// pointer-safety invariant documented for this module.
+    /// An explicit stack of borrowed child iterators visits each node before
+    /// its children. The visitor may replace the current value or skip its
+    /// descendants; its first error stops traversal and is returned unchanged.
+    /// Object children follow the map backend's native iteration order.
     ///
     /// # Type Parameters
     ///
@@ -187,35 +200,40 @@ where
     ///
     /// # Panics
     ///
-    /// Panics only if the traversal stack invariant is violated and its active
-    /// frame is unexpectedly absent.
+    /// Panics if the depth of a materialized value cannot be represented as a
+    /// `usize`. A visitor panic propagates unchanged; stack unwinding drops all
+    /// borrowed cursors and leaves completed in-place mutations visible.
     fn mutate<V>(root: &mut Value, visitor: &mut V) -> Result<(), V::Error>
     where
         V: JsonTreeMutVisitor,
     {
-        // SAFETY: the stack is local to this call and is dropped before the
-        // exclusive borrow of `root` ends, including on error or panic exits.
-        let mut stack = vec![unsafe { MutFrame::root(root) }];
-        while !stack.is_empty() {
-            let index = stack.len() - 1;
-            if !stack[index].entered {
-                let frame = &mut stack[index];
-                // SAFETY: this is the top unentered frame, it has no cursor,
-                // and all ancestors remain suspended for the callback.
-                let control = unsafe { frame.visit(visitor) }?;
-                frame.entered = true;
-                if control != JsonTreeControl::Descend {
-                    frame.finished = true;
+        let control = visitor.visit(
+            root,
+            JsonTreeContext {
+                depth: 1,
+                location: JsonTreeLocation::Root,
+            },
+        )?;
+        let mut stack = Vec::new();
+        if control == JsonTreeControl::Descend {
+            if let Some(cursor) = MutChildCursor::new(root) {
+                stack.push((cursor, 1usize));
+            }
+        }
+        while let Some((cursor, parent_depth)) = stack.last_mut() {
+            let Some((child, location)) = cursor.next() else {
+                stack.pop();
+                continue;
+            };
+            let depth = parent_depth
+                .checked_add(1)
+                .expect("a materialized JSON tree cannot have usize::MAX nesting depth");
+            let control = visitor.visit(child, JsonTreeContext { depth, location })?;
+            if control == JsonTreeControl::Descend {
+                if let Some(cursor) = MutChildCursor::new(child) {
+                    stack.push((cursor, depth));
                 }
-                continue;
             }
-            // SAFETY: only the active top frame is advanced, after its visitor
-            // returned and its previously yielded child frame has been popped.
-            if let Some(child) = unsafe { stack[index].next_child() } {
-                stack.push(child);
-                continue;
-            }
-            let _ = stack.pop().expect("mutable frame exists");
         }
         Ok(())
     }
