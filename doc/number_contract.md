@@ -173,28 +173,30 @@ duplicate keys, numeric constraints, or depth as well as invalid syntax.
 ## Last-wins value construction
 
 `JsonDecoder::decode_value_last_wins_utf8` and
-`decode_value_last_wins_utf8_with_container_limit` build an owned protected
-value while retaining the ordinary strict number contract. `-0` is admitted and
-constructed as floating-point negative zero. Fraction and exponent tokens must
-be finite; underflow and decimal rounding follow the configured Rust/serde_json
-backend. When another dependency enables `serde_json/arbitrary_precision`,
-accepted long fractional or exponent values can use the backend's
-`Number` representation; this feature does not permit overflow such as `1e400`.
-The compatibility matrix checks these backend-dependent cases at the managed
-minimum and the version resolved by `Cargo.lock`, using the crate's
-`float_roundtrip` dependency feature. Without `arbitrary_precision`, fractional
-and exponent values use the backend's finite `f64` representation and may be
-rounded or underflow; with it, accepted long decimal lexemes can remain in the
-backend `Number` representation. Controlled last-wins value construction
-represents `-0` as floating-point negative zero.
+`decode_value_last_wins_utf8_with_container_limit` first validate source number
+lexemes against the ordinary strict contract, then construct `Number` through
+the active `serde_json` backend. The bounded entry point uses the same number
+representation path as the unbounded entry point. Fraction and exponent tokens
+must be finite; underflow and decimal rounding follow the active backend. When
+another dependency enables `serde_json/arbitrary_precision`, accepted long
+fractional or exponent values can use the backend's `Number` representation;
+this feature does not permit overflow such as `1e400`. The compatibility
+matrix checks backend-dependent cases using the crate's `float_roundtrip`
+dependency feature. Without `arbitrary_precision`, fractional and exponent
+values use the backend's finite `f64` representation and may be rounded or
+underflow; with it, accepted long decimal lexemes can remain in the backend
+`Number` representation. The last-wins contract does not promise a fixed
+representation for `-0`; floating-point negative zero is promised only on
+controlled construction paths that explicitly create it, including unique
+value decoding and validated decoding with `Preserve`.
 
 The backend's handling of the integer token `-0` depends on the active feature.
 With default features, serde_json 1.0.135 and the locked 1.0.154 both represent
 it as floating-point negative zero. With `arbitrary_precision`, 1.0.135 parses
 it as integer zero and loses the sign, while 1.0.154 retains `-0` as a Number
 string and preserves the sign. The crate's controlled
-last-wins value builder gives `-0` the same negative-zero `f64` representation
-at either version, so callers do not inherit that backend version difference.
+last-wins value builder uses the active backend's number representation, so its
+`-0` behavior follows the backend version and feature combination.
 See the [1.0.135 parser](https://github.com/serde-rs/json/blob/v1.0.135/src/de.rs)
 and [1.0.154 parser](https://github.com/serde-rs/json/blob/v1.0.154/src/de.rs).
 

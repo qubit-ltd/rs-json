@@ -140,19 +140,18 @@ JCS 与唯一键 `Value` 构造复用共享 builder，没有独立固定容器�
 ## Last-wins 值构造
 
 `JsonDecoder::decode_value_last_wins_utf8` 和
-`decode_value_last_wins_utf8_with_container_limit` 按普通严格数字契约构造拥有型受保护值。`-0`
-允许准入，并构造为浮点负零。小数和指数 token 必须是有限值；下溢及十进制舍入沿用配置的
-Rust/serde_json 后端行为。若其他依赖启用了 `serde_json/arbitrary_precision`，后端 `Number`
-表示可以保存允许的长小数或指数数值；该 feature 不会放行 `1e400` 这样的溢出值。
-兼容矩阵会以 crate 的 `float_roundtrip` 依赖 feature，在受管最低版本和 `Cargo.lock` 解析版本上
-检查这些后端差异。未启用 `arbitrary_precision` 时，
-小数和指数使用后端有限 `f64` 表示，可能舍入或下溢；启用后，允许的长十进制词法可以保留在后端
-`Number` 表示中。两个版本的受控 last-wins 值构造都会将 `-0` 表示为浮点负零。
+`decode_value_last_wins_utf8_with_container_limit` 会先按普通严格契约校验源数字词法，再由当前启用的
+`serde_json` 后端构造 `Number`。带容器上限的入口复用相同的数字表示路径。小数和指数 token 必须是有限值；
+下溢及十进制舍入沿用当前后端行为。若其他依赖启用了 `serde_json/arbitrary_precision`，后端 `Number`
+表示可以保存允许的长小数或指数数值；该 feature 不会放行 `1e400` 这样的溢出值。兼容矩阵使用 crate 的
+`float_roundtrip` 依赖 feature 检查后端差异。未启用 `arbitrary_precision` 时，小数和指数使用后端有限
+`f64` 表示，可能舍入或下溢；启用后，允许的长十进制词法可以保留在后端 `Number` 表示中。last-wins
+契约不保证 `-0` 的固定表示；只有显式构造负零的受控路径（包括唯一值解码和 validated `Preserve`）才承诺浮点负零。
 
 后端对整数词法 `-0` 的处理取决于 feature：默认 feature 下，serde_json 1.0.135 和锁定的 1.0.154
 都会将它表示为浮点负零。启用 `arbitrary_precision` 时，1.0.135 会将它解析为整数零并丢失符号，
-1.0.154 则将 `-0` 保留为 `Number` 字符串并保留符号。本 crate 的受控 last-wins 值 builder 在两个版本中都将
-`-0` 固定为浮点负零，因此调用方不会继承后端版本差异。详见
+1.0.154 则将 `-0` 保留为 `Number` 字符串并保留符号。last-wins 值 builder 使用当前后端表示，因此其
+`-0` 行为会随后端版本和 feature 组合变化。详见
 [1.0.135 parser](https://github.com/serde-rs/json/blob/v1.0.135/src/de.rs) 和
 [1.0.154 parser](https://github.com/serde-rs/json/blob/v1.0.154/src/de.rs)。
 

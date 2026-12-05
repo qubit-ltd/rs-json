@@ -46,7 +46,7 @@
 [dependencies]
 qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
-serde_json = "1.0.135"
+serde_json = "1.0"
 ```
 
 如果应用需要解码到通过 derive 生成的类型，再添加
@@ -61,12 +61,9 @@ JCS 示例使用 `rust,ignore` 围栏，因为它们依赖可选 feature；由�
 `cargo test --locked --doc --features jcs -- --include-ignored`。外部消费者 fixture
 也会验证同一批示例，且无需消费者自行声明同名 feature：
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`。
-serde_json 兼容矩阵同样测试根 crate，而非下游 fixture：以 `1.0.135` 基线和可解析到的最新版本，
-分别运行 `jcs`、`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种组合。
-最低基线为 1.0.135，具备所需的 `float_roundtrip`、`raw_value` 和 `unbounded_depth` feature。manifest 要求
-serde_json 1.0.135 或兼容的后续 1.x 版本。若现有锁文件需要更新，请先运行
-`cargo update -p serde_json`，再执行 locked 检查；若显式版本约束不兼容，须先放宽该约束。
-最低版本不要求启用 `arbitrary_precision` 或 `preserve_order`。
+serde_json 兼容矩阵同样测试根 crate，而非下游 fixture：以固定的 `1.0.135` 历史回归样本和可解析到的最新版本，
+分别运行 `jcs`、`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种组合。manifest 采用 `^1.0`
+版本要求，项目维护时会将依赖更新到可用的最新版本；固定样本不构成最低版本保证。
 
 ```rust
 use qubit_budget::json::JsonDecodeLimits;
@@ -208,7 +205,7 @@ Ok::<(), Box<dyn std::error::Error>>(())
 ```toml
 [dependencies]
 qubit-json = { version = "0.13", features = ["jcs"] }
-serde_json = "1.0.135"
+serde_json = "1.0"
 ```
 
 应用可以先规范化，再把结果字节传给现有的签名或哈希逻辑：
@@ -819,6 +816,10 @@ fn main() -> Result<(), JsonDecodeError<JsonResource>> {
 首次插入位置。即使成员值随后会被覆盖，扫描器仍会把每个源成员计入 map-entry、node 等值限制；
 值预算用量暂存，并在解码失败时回滚。已接受的原始输入字节单独计费，后续失败不会撤销。
 
+两个方法都会先按普通严格源规则校验数字词法，再由当前启用的 `serde_json` 后端构造 `Number`；带容器上限的方法
+复用相同的表示路径。特别是，`-0` 的表示取决于当前后端及 feature 组合，last-wins 契约不承诺其固定表示。
+后端观察记录见[数字契约](number_contract.zh_CN.md)。
+
 可选的 `max_containers` 限制同时打开的数组和对象数量，容器根也计入；它独立于包含根值的结构深度
 `max_depth` 在词法准入期间检查，容器上限则在完整扫描后判定，因此扫描中的语法、数字或准入预算错误会优先返回。
 若最终返回容器上限错误，
@@ -1234,6 +1235,7 @@ Ok::<(), JsonDecodeError<JsonResource>>(())
   根类型约束与输入一致的解码方法。
 - `Deserialize`：先读取 `materialization_error_reason()`。`DuplicateKey` 表示对象键重复
   （见[重复对象键](#重复对象键)）；`DepthLimit { limit }` 是兼容旧调用方的历史原因，共享 builder 不再生成它；
+  `ContainerLimit { limit }` 表示受限 last-wins 的容器上限（见[重复对象键章节中的示例](#重复对象键)）；
   配置的 `max_depth` 以 `Budget` 报告；`InvalidNumber` 表示防御性数字物化失败。调用 `into_source()` 前
   先保存该原因。若结果为 `None`，再检查目标类型/模式、自定义 seed 或 Serde 构造保护。
   词法校验使用显式栈，因此可能准入目标类型无法继续构造的文档。

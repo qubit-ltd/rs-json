@@ -23,7 +23,7 @@ For the `0.13` version described by this checkout:
 [dependencies]
 qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
-serde_json = "1.0.135"
+serde_json = "1.0"
 ```
 
 Local checkout:
@@ -32,7 +32,7 @@ Local checkout:
 [dependencies]
 qubit-json = { version = "0.13", path = "../rs-json" }
 qubit-budget = { version = "0.10", features = ["json"] }
-serde_json = "1.0.135"
+serde_json = "1.0"
 ```
 
 Add `serde = { version = "1.0", features = ["derive"] }` when decoding into
@@ -390,17 +390,13 @@ renderer collection capacity, not an exact heap ceiling.
 ## Testing
 
 `--all-features` covers this root crate's declared features. The compatibility
-matrix also runs the root crate tests against the `serde_json 1.0.135` baseline
-and the latest resolvable version, with eight combinations of `jcs`,
-`serde_json/arbitrary_precision`, and `serde_json/preserve_order`. The minimum
-is `1.0.135`, which provides the required `float_roundtrip`, `raw_value`, and
-`unbounded_depth` features. The crate consumes map entries through the stable
-iterator interface. The manifest requires serde_json 1.0.135
-or a compatible later 1.x release. If an
-existing lockfile needs updating, run `cargo update -p serde_json` before
-locked checks. An explicit incompatible version constraint must first be
-relaxed. The minimum does not require enabling `arbitrary_precision` or
-`preserve_order`. The `rust,ignore` examples
+matrix also runs the root crate tests against the fixed `serde_json 1.0.135`
+historical regression sample and the latest resolvable version, with eight
+combinations of `jcs`, `serde_json/arbitrary_precision`, and
+`serde_json/preserve_order`. The manifest uses the `^1.0` requirement and
+project maintenance updates dependencies to the latest available versions;
+the fixed sample is not a minimum-version guarantee. The crate consumes map
+entries through the stable iterator interface. The `rust,ignore` examples
 require the optional JCS dependency feature; the commands below explicitly run
 them after enabling `jcs`.
 
