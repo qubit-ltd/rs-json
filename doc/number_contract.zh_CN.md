@@ -143,17 +143,14 @@ JCS 与唯一键 `Value` 构造复用共享 builder，没有独立固定容器�
 `decode_value_last_wins_utf8_with_container_limit` 会先按普通严格契约校验源数字词法，再由当前启用的
 `serde_json` 后端构造 `Number`。带容器上限的入口复用相同的数字表示路径。小数和指数 token 必须是有限值；
 下溢及十进制舍入沿用当前后端行为。若其他依赖启用了 `serde_json/arbitrary_precision`，后端 `Number`
-表示可以保存允许的长小数或指数数值；该 feature 不会放行 `1e400` 这样的溢出值。兼容矩阵使用 crate 的
-`float_roundtrip` 依赖 feature 检查后端差异。未启用 `arbitrary_precision` 时，小数和指数使用后端有限
+表示可以保存允许的长小数或指数数值；该 feature 不会放行 `1e400` 这样的溢出值。CI feature 矩阵使用当前
+`Cargo.lock` 解析并启用全部 feature；项目本地 hook 另行运行八组锁定的
+feature 组合。未启用 `arbitrary_precision` 时，小数和指数使用后端有限
 `f64` 表示，可能舍入或下溢；启用后，允许的长十进制词法可以保留在后端 `Number` 表示中。last-wins
 契约不保证 `-0` 的固定表示；只有显式构造负零的受控路径（包括唯一值解码和 validated `Preserve`）才承诺浮点负零。
 
-后端对整数词法 `-0` 的处理取决于 feature：默认 feature 下，serde_json 1.0.135 和锁定的 1.0.154
-都会将它表示为浮点负零。启用 `arbitrary_precision` 时，1.0.135 会将它解析为整数零并丢失符号，
-1.0.154 则将 `-0` 保留为 `Number` 字符串并保留符号。last-wins 值 builder 使用当前后端表示，因此其
-`-0` 行为会随后端版本和 feature 组合变化。详见
-[1.0.135 parser](https://github.com/serde-rs/json/blob/v1.0.135/src/de.rs) 和
-[1.0.154 parser](https://github.com/serde-rs/json/blob/v1.0.154/src/de.rs)。
+后端对整数词法 `-0` 的处理取决于 `Cargo.lock` 中的 serde_json 版本及启用的 feature。last-wins 值
+builder 使用当前后端表示，因此其 `-0` 行为遵循当前锁定依赖和 feature 组合。
 
 重复对象键按 JSON 反转义后的键匹配，后值覆盖前值；启用 `preserve_order` 时保留首次插入位置。
 所有源成员仍会先消耗值预算，再执行覆盖。值用量只在完整解码成功后提交；失败时已接受的原始输入

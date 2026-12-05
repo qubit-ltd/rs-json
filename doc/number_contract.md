@@ -180,9 +180,10 @@ representation path as the unbounded entry point. Fraction and exponent tokens
 must be finite; underflow and decimal rounding follow the active backend. When
 another dependency enables `serde_json/arbitrary_precision`, accepted long
 fractional or exponent values can use the backend's `Number` representation;
-this feature does not permit overflow such as `1e400`. The compatibility
-matrix checks backend-dependent cases using the crate's `float_roundtrip`
-dependency feature. Without `arbitrary_precision`, fractional and exponent
+this feature does not permit overflow such as `1e400`. The CI feature matrix
+tests the current `Cargo.lock` resolution with all
+features enabled. The project's local hook separately tests its eight locked
+feature combinations. Without `arbitrary_precision`, fractional and exponent
 values use the backend's finite `f64` representation and may be rounded or
 underflow; with it, accepted long decimal lexemes can remain in the backend
 `Number` representation. The last-wins contract does not promise a fixed
@@ -190,15 +191,10 @@ representation for `-0`; floating-point negative zero is promised only on
 controlled construction paths that explicitly create it, including unique
 value decoding and validated decoding with `Preserve`.
 
-The backend's handling of the integer token `-0` depends on the active feature.
-With default features, serde_json 1.0.135 and the locked 1.0.154 both represent
-it as floating-point negative zero. With `arbitrary_precision`, 1.0.135 parses
-it as integer zero and loses the sign, while 1.0.154 retains `-0` as a Number
-string and preserves the sign. The crate's controlled
-last-wins value builder uses the active backend's number representation, so its
-`-0` behavior follows the backend version and feature combination.
-See the [1.0.135 parser](https://github.com/serde-rs/json/blob/v1.0.135/src/de.rs)
-and [1.0.154 parser](https://github.com/serde-rs/json/blob/v1.0.154/src/de.rs).
+The backend's handling of the integer token `-0` follows the serde_json
+version in `Cargo.lock` and the enabled features. The crate's controlled
+last-wins value builder uses that backend representation, so its `-0` behavior
+follows the current locked dependency and feature combination.
 
 Duplicate object keys are matched after JSON unescaping. The last value wins,
 while `preserve_order` retains the position of the first insertion. Every source
