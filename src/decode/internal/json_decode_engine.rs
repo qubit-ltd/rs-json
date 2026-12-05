@@ -780,11 +780,13 @@ where
     ///
     /// * `E` - Error type returned by the number policy callback.
     /// * `F` - Callback that selects a policy for each validated number token.
-    /// * `I` - Byte input source read through EOF.
+    /// * `I` - Byte input source whose first zero-length read marks the
+    ///   document boundary.
     ///
     /// # Parameters
     ///
-    /// * `input` - Source of the complete JSON document.
+    /// * `input` - Source whose first zero-length read marks the document
+    ///   boundary; temporary zero-length reads are treated as end of document.
     /// * `options` - Numeric, admission, and optional root-kind settings.
     /// * `policy` - Callback selecting the accepted representation of each
     ///   number.
@@ -821,7 +823,8 @@ where
     ///
     /// # Type Parameters
     ///
-    /// * `I` - Byte input source read through EOF.
+    /// * `I` - Byte input source whose first zero-length read marks the
+    ///   document boundary.
     ///
     /// # Parameters
     ///
@@ -1119,7 +1122,8 @@ where
     /// # Type Parameters
     ///
     /// * `T` - Owned value produced from the input document.
-    /// * `I` - Byte input source read through EOF.
+    /// * `I` - Byte input source whose first zero-length read marks the
+    ///   document boundary.
     ///
     /// # Parameters
     ///
@@ -1158,12 +1162,14 @@ where
     ///
     /// * `S` - Seed that constructs the owned result value.
     /// * `T` - Owned result type produced by `S`.
-    /// * `I` - Byte input source read through EOF.
+    /// * `I` - Byte input source whose first zero-length read marks the
+    ///   document boundary.
     ///
     /// # Parameters
     ///
     /// * `seed` - Deserializer seed for the result value.
-    /// * `input` - Source of the complete JSON document.
+    /// * `input` - Source whose first zero-length read marks the document
+    ///   boundary; temporary zero-length reads are treated as end of document.
     /// * `diagnostic_policy` - Policy controlling retained error details.
     /// * `number_model` - Numeric representation contract applied at admission.
     ///
@@ -1241,16 +1247,20 @@ where
         Self::decode_jcs_attempt(attempt, input, metadata, true, has_value_limits)
     }
 
-    /// Reads, admits, and decodes one input stream into an owned JCS value.
+    /// Reads, admits, and decodes input through its first zero-length read into
+    /// an owned JCS value.
     ///
     /// # Type Parameters
     ///
-    /// * `I` - Byte input source read through EOF.
+    /// * `I` - Byte input source whose first zero-length read marks the
+    ///   document end.
     ///
     /// # Parameters
     ///
-    /// * `input` - Input stream read through EOF, subject to its configured
-    ///   budget.
+    /// * `input` - Input source whose first zero-length read marks the
+    ///   document end, subject to its configured budget. The caller must
+    ///   provide a reliable end-of-document boundary; inputs that can
+    ///   temporarily make no progress must be framed or aggregated first.
     /// * `diagnostic_policy` - Policy for retaining input-derived error detail.
     ///
     /// # Returns
@@ -1363,21 +1373,24 @@ where
         Ok(value)
     }
 
-    /// Reads and charges bytes for one attempt, allowing one uncharged probe.
+    /// Reads and charges bytes until the first zero-length read or terminal
+    /// error, allowing one uncharged budget probe.
     ///
     /// # Type Parameters
     ///
-    /// * `I` - Byte input source read through EOF.
+    /// * `I` - Byte input source whose first zero-length read marks the
+    ///   document end.
     ///
     /// # Parameters
     ///
     /// * `attempt` - Active attempt receiving accepted input-byte charges.
-    /// * `input` - Source read until EOF or the first terminal error.
+    /// * `input` - Source read until its first zero-length read or terminal
+    ///   error. A temporary zero-length read is treated as end of document.
     /// * `diagnostic_policy` - Policy for retaining a read error source.
     ///
     /// # Returns
     ///
-    /// The complete byte sequence read from `input`.
+    /// The byte sequence read from `input` before the first zero-length read.
     ///
     /// # Errors
     ///

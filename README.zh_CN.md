@@ -103,7 +103,7 @@ owner 负责保护解码树的析构，但不能代替应用在 HTTP body 聚合
 | --- | --- |
 | 输入必须已经是完整、严格的 JSON | `JsonDecoder` |
 | 拥有结果所有权、拒绝重复键，并在 feature 合并后仍提供原生数字事件 | `JsonDecoder::decode_unique_str` / `decode_unique_utf8` / `decode_unique_seed_utf8` |
-| 从字节输入源读取到 EOF，并生成拥有所有权的结果 | `JsonDecoder::decode_input` |
+| 字节输入源首次返回零长度读取时表示文档结束，并生成拥有所有权的结果 | `JsonDecoder::decode_input` |
 | 严格解码前允许清理指定的展示痕迹 | 使用显式策略构造的 `NormalizingJsonDecoder` |
 | 需要检查规范化结果、重复解码，或让结果借用规范化文本 | 先调用 `NormalizingJsonDecoder::prepare_str` / `prepare_utf8`，再由 `NormalizingJsonDecoder::decode_precharged_document`、`decode_precharged_object_document` 或 `decode_precharged_array_document` 解码 |
 
@@ -282,10 +282,13 @@ JCS 编码中，`Budget` 表示值或输出限制拒绝了操作；`WorkingMemor
   无法追溯限制传输层或 body 聚合器已经分配的内存。`JsonDecoder` 的切片方法可以返回借用输入的结果。
   一次性 `NormalizingJsonDecoder` 方法要求目标实现 `DeserializeOwned`，因为规范化文本可能是临时数据。
   若需在规范化后借用文本，应先准备 `NormalizedJsonDocument` 再解码，借用结果的生命周期不能超过该文档。
-  `JsonDecoder::decode_input` 仍会从 `Input<Item = u8>` 读取到 EOF，并返回拥有数据的 `DeserializeOwned` 结果；
+  `JsonDecoder::decode_input` 仍会从 `Input<Item = u8>` 读取到首次零长度读取，并返回拥有数据的
+  `DeserializeOwned` 结果；
   它会暂存整份文档，未设置 `max_input_bytes` 时这部分临时内存没有配置上限。解码前仍应在传输层限制读取或
-  body 聚合大小。这个严格 JSON 入口不能用于原始文本的 JCS 规范化。
-- `JcsDecoder::decode_input` 也会读取并缓冲完整输入；有限输入预算下可能多读取一个不计费且无法放回输入源的探测字节。
+  body 聚合大小。调用方必须提供可靠的文档终点；可能暂时无进展的输入源应先分帧或聚合。这个严格 JSON
+  入口不能用于原始文本的 JCS 规范化。
+- `JcsDecoder::decode_input` 也会读取并缓冲到首次零长度读取；调用方必须提供可靠的文档终点，可能暂时无进展的
+  输入源应先分帧或聚合。有限输入预算下可能多读取一个不计费且无法放回输入源的探测字节。
   词法预算不是堆内存上限，结果容器容量、分配器元数据和输入缓冲区容量不受精确约束。JCS Value 构造复用共享 builder，
   只受调用方配置的、包含根值的 `max_depth` 限制，没有额外固定层数上限。历史变体 `MaterializationDepthLimit` 仍保留，
   当前配置深度超限会作为 `Decode` 中的预算错误返回。`decode_value_str`、`decode_value_utf8` 和

@@ -116,7 +116,7 @@ prepare 立即且只提交一次 raw/normalized 输入消耗；每次 document d
 两个 decoder 都接收完整的 `&str` 或 `&[u8]`。输入字节限制不能追溯约束外层 transport
 或 body aggregator 已经分配的内存；有界读取或聚合上限必须设置在该外层边界。
 
-`JsonDecoder::decode_input` 则从 `Input<Item = u8>` 读取到 EOF，并返回拥有所有权的结果。输入预算
+`JsonDecoder::decode_input` 则从 `Input<Item = u8>` 读取到首次零长度读取，并返回拥有所有权的结果。调用方必须提供可靠的文档终点；可能暂时无进展的输入源应先分帧或聚合。输入预算
 有限时，每次读取最多包含剩余额度加一个探针字节。探针用于区分恰好到达限额时的 EOF 与后续仍有
 数据的情况；它不会计费或进入缓冲区，且 `Input` 无法将它放回输入源。即使探针导致预算错误，
 额度内已读前缀仍会计费并保留。
@@ -212,7 +212,7 @@ binary64 模型，将所有数字（包括整数范围内的值）转为 `f64`�
 不收集整份事件数组。事件 builder 在插入前按反转义后的键字符串检查重复项，不执行 Unicode 规范化。
 JCS Value 构造复用共享 builder，没有独立固定容器上限；包含根值的配置项 `max_depth` 控制准入，深度超限作为
 `Decode` 中的预算错误返回。历史 `JcsDecodeError::MaterializationDepthLimit { limit, line, column }` 变体因源码兼容而保留，
-当前 builder 不会产生该变体。`decode_input` 沿用读取到 EOF 并缓冲完整文档的流程，有限输入上限允许一个不计费的探测字节。
+当前 builder 不会产生该变体。`decode_input` 沿用读取到首次零长度读取并缓冲完整文档的流程，有限输入上限允许一个不计费的探测字节。
 预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。根 crate 的 feature 矩阵以当前 `Cargo.lock` 记录的 serde_json 版本运行
 `jcs`、`arbitrary_precision` 和 `preserve_order` 的八种组合，测试对象是当前 crate 自身。
 矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本或改写锁文件。manifest 采用 `^1.0` 版本要求，

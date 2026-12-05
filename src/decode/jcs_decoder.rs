@@ -300,7 +300,8 @@ where
         self.decode_value_utf8(input).map(SafeJsonValue::into_value)
     }
 
-    /// Reads a complete byte input through EOF into a guarded JSON value.
+    /// Reads a byte input until its first zero-length read into a guarded JSON
+    /// value.
     ///
     /// The implementation buffers the full input before decoding. With a
     /// finite input budget it may read one uncharged probe byte beyond the
@@ -309,12 +310,16 @@ where
     ///
     /// # Type Parameters
     ///
-    /// * `I` is the byte input implementation; it may be unsized.
+    /// * `I` is the byte input implementation; it may be unsized and marks the
+    ///   document boundary with its first zero-length read.
     ///
     /// # Parameters
     ///
-    /// * `input` supplies the document bytes and is read through EOF or the
-    ///   first input-budget overflow probe.
+    /// * `input` supplies the document bytes; its first zero-length read marks
+    ///   the document end, unless the input-budget overflow probe stops reading
+    ///   first. The caller must provide a reliable end-of-document boundary;
+    ///   inputs that can temporarily make no progress must be framed or
+    ///   aggregated before decoding.
     ///
     /// # Returns
     ///
@@ -331,8 +336,8 @@ where
         self.engine.decode_jcs_input(input, self.diagnostic_policy)
     }
 
-    /// Reads a complete byte input through EOF and decodes it into an owned
-    /// value.
+    /// Reads a byte input until its first zero-length read and decodes it into
+    /// an owned value.
     ///
     /// A finite input budget permits one uncharged probe byte to detect
     /// overflow; accepted input bytes remain charged when later decoding
@@ -340,11 +345,15 @@ where
     ///
     /// # Type Parameters
     ///
-    /// * `I` is the byte input implementation; it may be unsized.
+    /// * `I` is the byte input implementation; it may be unsized and marks the
+    ///   document boundary with its first zero-length read.
     ///
     /// # Parameters
     ///
-    /// * `input` supplies the document bytes and is read through EOF.
+    /// * `input` supplies the document bytes; its first zero-length read marks
+    ///   the document end. The caller must provide a reliable end-of-document
+    ///   boundary; inputs that can temporarily make no progress must be framed
+    ///   or aggregated before decoding.
     ///
     /// # Returns
     ///

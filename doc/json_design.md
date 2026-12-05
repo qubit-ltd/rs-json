@@ -212,9 +212,11 @@ limits do not retroactively cap memory already allocated by an outer transport
 or body aggregator; a bounded read or aggregation limit belongs at that outer
 boundary.
 
-`JsonDecoder::decode_input` instead reads an `Input<Item = u8>` source through
-EOF into an owned result. With a finite input budget, each read is limited to
-the remaining budget plus at most one probe byte. The probe distinguishes EOF
+`JsonDecoder::decode_input` instead reads an `Input<Item = u8>` source until
+its first zero-length read into an owned result. The caller must provide a
+reliable document boundary; frame or aggregate sources that can temporarily
+make no progress before decoding. With a finite input budget, each read is
+limited to the remaining budget plus at most one probe byte. The probe distinguishes EOF
 at the exact limit from additional input; it is not charged or buffered, and
 `Input` cannot return it to the source. Any prefix within the budget is charged
 and retained even when the probe causes a budget error.
@@ -326,10 +328,11 @@ no independent fixed container cap. Root-inclusive configured `max_depth`
 controls admission; depth rejection is returned as a budget error wrapped in
 `Decode`. The legacy `JcsDecodeError::MaterializationDepthLimit { limit, line,
 column }` variant remains for source compatibility but is not produced by
-this builder. `decode_input` keeps the
-read-through-EOF, full-buffering behavior and may consume one uncharged probe
-byte with a finite input limit. Budgets describe measured resources, not an
-exact malloc ceiling. JCS decoding parses and constructs a value; verifying
+this builder. `decode_input` buffers bytes until the input's first zero-length
+read and may consume one uncharged probe byte with a finite input limit. The
+caller must provide a reliable document boundary; frame or aggregate sources
+that can temporarily make no progress. Budgets describe measured resources,
+not an exact malloc ceiling. JCS decoding parses and constructs a value; verifying
 already canonical bytes requires callers to compare input with encoded output.
 The public `decode_value_str`, `decode_value_utf8`, and `decode_value_input`
 methods return `SafeJsonValue` directly for protected deep-tree ownership.

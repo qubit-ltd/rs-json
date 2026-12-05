@@ -459,8 +459,9 @@ commas, invalid UTF-8, unpaired surrogates, and a second trailing document are
 rejected. This entry point does not verify that input bytes are already
 canonical.
 
-`decode_input` reads through EOF and buffers the full input to return an owned
-`Value`. With a finite `max_input_bytes`, it may consume one additional probe
+`decode_input` reads until the input's first zero-length read and buffers the
+full document to return an owned `Value`. With a finite `max_input_bytes`, it
+may consume one additional probe
 byte to distinguish EOF at the exact limit from overflow. That byte is not
 charged or buffered and cannot be returned to the input source. Accepted input
 bytes remain charged if later decoding fails; value resources commit only after
@@ -804,9 +805,12 @@ fn main() -> Result<(), JsonDecodeError<JsonResource>> {
 ```
 
 `decode_input` accepts `Input<Item = u8>` sources; standard `Read` values such
-as `Cursor` use the `qubit-io` integration. It reads through EOF and applies
-strict checks to the complete document, including trailing whitespace and any
-second JSON value. With a configured `max_input_bytes`, each read is limited
+as `Cursor` use the `qubit-io` integration. It stops at the first zero-length
+read and applies strict checks to the document bytes received before that
+boundary, including trailing whitespace and any second JSON value. The caller
+must provide a reliable document boundary; frame or aggregate sources that can
+temporarily make no progress before decoding. With a configured
+`max_input_bytes`, each read is limited
 to the remaining budget plus at most one probe byte. The probe distinguishes
 EOF at the exact limit from additional input. Bytes within the limit are
 charged and buffered; if the probe reads data, decoding fails with a budget

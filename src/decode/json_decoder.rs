@@ -246,19 +246,23 @@ where
         self.decode_value_utf8(input.as_bytes())
     }
 
-    /// Reads one unique-key document through EOF and decodes it into a guarded
-    /// value.
+    /// Reads one unique-key document until the input first reports EOF and
+    /// decodes it into a guarded value.
     ///
     /// Reads in bounded chunks, with at most one probe byte beyond an active
     /// input limit. Accepted bytes remain charged when later validation fails.
     ///
     /// # Parameters
     ///
-    /// * `input` - Byte input read through EOF.
+    /// * `input` - Byte input whose first zero-length read marks the document
+    ///   end. The caller must provide a reliable end-of-document boundary;
+    ///   inputs that can temporarily make no progress must be framed or
+    ///   aggregated before decoding.
     ///
     /// # Type Parameters
     ///
-    /// * `I` - Byte input type that supplies the complete document.
+    /// * `I` - Byte input type that marks the document boundary with its first
+    ///   zero-length read.
     ///
     /// # Returns
     ///
@@ -371,8 +375,8 @@ where
         self.decode_unique_validated_utf8(input.as_bytes(), options, number_policy)
     }
 
-    /// Reads a byte input through EOF and applies a source-number policy during
-    /// decoding.
+    /// Reads a byte input until its first zero-length read and applies a
+    /// source-number policy during decoding.
     ///
     /// Accepted input bytes remain charged if the callback or later validation
     /// fails; value charges commit only after the complete document succeeds.
@@ -381,7 +385,10 @@ where
     ///
     /// # Parameters
     ///
-    /// * `input` - Byte input read through EOF.
+    /// * `input` - Byte input whose first zero-length read marks the document
+    ///   end. The caller must provide a reliable end-of-document boundary;
+    ///   inputs that can temporarily make no progress must be framed or
+    ///   aggregated before decoding.
     /// * `options` - Root, number model, and per-document token limits.
     /// * `number_policy` - Synchronous callback for each source number.
     ///
@@ -389,7 +396,8 @@ where
     ///
     /// * `E` - Error type returned by the caller's number policy.
     /// * `F` - Number policy callback type.
-    /// * `I` - Byte input type that supplies the complete document.
+    /// * `I` - Byte input type that marks the document boundary with its first
+    ///   zero-length read.
     ///
     /// # Returns
     ///
@@ -427,13 +435,17 @@ where
     ///
     /// # Parameters
     ///
-    /// * `input` - Byte input read through EOF.
+    /// * `input` - Byte input whose first zero-length read marks the document
+    ///   end. The caller must provide a reliable end-of-document boundary;
+    ///   inputs that can temporarily make no progress must be framed or
+    ///   aggregated before decoding.
     /// * `model` - Integer representation model for admitted source numbers.
     ///
     /// # Type Parameters
     ///
     /// * `T` - Owned target type deserialized from the document.
-    /// * `I` - Byte input type that supplies the complete document.
+    /// * `I` - Byte input type that marks the document boundary with its first
+    ///   zero-length read.
     ///
     /// # Returns
     ///
@@ -587,8 +599,8 @@ where
         self.decode_seed_utf8(TypedSeed::new(), input)
     }
 
-    /// Decodes a complete document from an item-oriented byte input through
-    /// EOF.
+    /// Decodes a document from an item-oriented byte input until its first
+    /// zero-length read.
     ///
     /// Without an input-byte limit, the input is read in fixed-size chunks.
     /// With a limit, each read is bounded by the remaining allowance plus at
@@ -601,7 +613,10 @@ where
     ///
     /// # Parameters
     ///
-    /// * `input` - Mutable byte input read through EOF.
+    /// * `input` - Mutable byte input whose first zero-length read marks the
+    ///   document end. The caller must provide a reliable end-of-document
+    ///   boundary; inputs that can temporarily make no progress must be framed
+    ///   or aggregated before decoding.
     ///
     /// # Returns
     ///
@@ -615,7 +630,8 @@ where
     /// # Type Parameters
     ///
     /// * `T` - Owned target type deserialized from the document.
-    /// * `I` - Item-oriented byte input type that supplies the document.
+    /// * `I` - Item-oriented byte input type that marks the document boundary
+    ///   with its first zero-length read.
     pub fn decode_input<T, I>(&mut self, input: &mut I) -> Result<T, JsonDecodeError<R, Q>>
     where
         T: DeserializeOwned,

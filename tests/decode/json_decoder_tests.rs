@@ -857,6 +857,131 @@ impl Input for OnlyInput {
     }
 }
 
+struct ZeroTerminatingInput {
+    stage: usize,
+    tail_offset: usize,
+    reads: usize,
+}
+
+impl Input for ZeroTerminatingInput {
+    type Item = u8;
+
+    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> IoResult<usize> {
+        self.reads += 1;
+        if count == 0 {
+            return Ok(0);
+        }
+        match self.stage {
+            0 => {
+                output[index..index + 4].copy_from_slice(b"null");
+                self.stage = 1;
+                Ok(4)
+            }
+            1 => {
+                self.stage = 2;
+                Ok(0)
+            }
+            _ => {
+                let tail = b" true";
+                let copied = (tail.len() - self.tail_offset).min(count);
+                output[index..index + copied]
+                    .copy_from_slice(&tail[self.tail_offset..self.tail_offset + copied]);
+                self.tail_offset += copied;
+                Ok(copied)
+            }
+        }
+    }
+}
+
+#[test]
+fn test_json_decoder_stream_first_zero_ends_document() {
+    let mut input = ZeroTerminatingInput {
+        stage: 0,
+        tail_offset: 0,
+        reads: 0,
+    };
+    assert_eq!(
+        JsonDecoder::unlimited()
+            .decode_input::<Value, _>(&mut input)
+            .expect("the first document must decode"),
+        Value::Null
+    );
+    assert_eq!(input.reads, 2, "reading must stop at the first zero count");
+    let mut tail = [0; 5];
+    let tail_capacity = tail.len();
+    let count = unsafe { input.read_unchecked(&mut tail, 0, tail_capacity) }
+        .expect("the unread tail must remain available");
+    assert_eq!(&tail[..count], b" true");
+
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_input_bytes(4)
+        .build();
+    let mut decoder = JsonDecoder::with_limits(limits);
+    let mut input = ZeroTerminatingInput {
+        stage: 0,
+        tail_offset: 0,
+        reads: 0,
+    };
+    assert_eq!(
+        decoder
+            .decode_input::<Value, _>(&mut input)
+            .expect("the document must fit its four-byte budget"),
+        Value::Null
+    );
+    assert_eq!(input.reads, 2);
+    assert_eq!(
+        decoder
+            .session()
+            .input_budget()
+            .expect("input budget must be configured")
+            .used(),
+        4
+    );
+
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_input_bytes(4)
+        .build();
+    let mut decoder = JsonDecoder::with_limits(limits);
+    let mut exact = Cursor::new(b"null".to_vec());
+    assert_eq!(
+        decoder
+            .decode_input::<Value, _>(&mut exact)
+            .expect("stable input ending exactly at the budget must succeed"),
+        Value::Null
+    );
+    assert_eq!(exact.position(), 4);
+    assert_eq!(
+        decoder
+            .session()
+            .input_budget()
+            .expect("input budget must be configured")
+            .used(),
+        4
+    );
+
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_input_bytes(4)
+        .build();
+    let mut decoder = JsonDecoder::with_limits(limits);
+    let mut extra = Cursor::new(b"null ".to_vec());
+    let error = decoder
+        .decode_input::<Value, _>(&mut extra)
+        .expect_err("an extra byte beyond the four-byte budget must be rejected");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+    assert_eq!(error.stage(), JsonDecodeStage::Input);
+    assert_eq!(error.raw_input_bytes(), 4);
+    assert_eq!(extra.position(), 5, "the one-byte overflow probe is consumed");
+    assert_eq!(
+        decoder
+            .session()
+            .input_budget()
+            .expect("input budget must be configured")
+            .used(),
+        4,
+        "the overflow probe is not charged"
+    );
+}
+
 #[test]
 fn test_only_input_preserves_chunk_remainder_across_small_reads() {
     let bytes = b"true false";
