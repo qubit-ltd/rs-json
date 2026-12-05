@@ -5,13 +5,20 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Iterator
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 
 BASELINE_SERDE_JSON = "1.0.135"
@@ -92,6 +99,37 @@ def require_crates_io_source(source: str | None) -> None:
 
 
 @contextmanager
+def project_lock(project_root: Path) -> Iterator[None]:
+    """Serialize matrix runs that update the same checked-out Cargo.lock."""
+    project_root = project_root.resolve()
+    lock_name = hashlib.sha256(os.fsencode(project_root)).hexdigest()
+    lock_path = Path(tempfile.gettempdir()) / f"qubit-json-feature-matrix-{lock_name}.lock"
+    with lock_path.open("a+b") as lock_file:
+        if os.name == "nt":
+            lock_file.seek(0)
+            if lock_file.read(1) == b"":
+                lock_file.write(b"\0")
+                lock_file.flush()
+            lock_file.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        else:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
 def restore_lockfile(project_root: Path, temp_root: Path) -> Iterator[None]:
     """Back up only Cargo.lock externally and restore its exact bytes on exit."""
     project_root = project_root.resolve()
@@ -138,7 +176,7 @@ def run_case(
         target_dir = cargo_target_dir(temp_root)
 
     manifest = project_root / "Cargo.toml"
-    with restore_lockfile(project_root, temp_root):
+    with project_lock(project_root), restore_lockfile(project_root, temp_root):
         environment = dict(os.environ)
         environment["CARGO_TARGET_DIR"] = str(target_dir)
 

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -212,6 +213,37 @@ class JsonFeatureMatrixTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outside the project source tree"):
                 with matrix.restore_lockfile(root, root / "temporary"):
                     self.fail("an in-project backup must be rejected")
+
+    def test_project_lock_serializes_independent_processes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "project"
+            root.mkdir()
+            ready = Path(temporary) / "ready"
+            acquired = Path(temporary) / "acquired"
+            child_code = "\n".join(
+                (
+                    "import importlib.util, pathlib",
+                    f"script = pathlib.Path({str(SCRIPT)!r})",
+                    "spec = importlib.util.spec_from_file_location('matrix_child', script)",
+                    "matrix = importlib.util.module_from_spec(spec)",
+                    "spec.loader.exec_module(matrix)",
+                    f"root = pathlib.Path({str(root)!r})",
+                    f"pathlib.Path({str(ready)!r}).write_text('ready')",
+                    "with matrix.project_lock(root):",
+                    f"    pathlib.Path({str(acquired)!r}).write_text('acquired')",
+                )
+            )
+
+            with matrix.project_lock(root):
+                child = subprocess.Popen([sys.executable, "-c", child_code])
+                deadline = time.monotonic() + 5
+                while not ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(ready.exists(), "child did not reach lock acquisition")
+                time.sleep(0.2)
+                self.assertFalse(acquired.exists(), "child entered while parent held lock")
+            self.assertEqual(child.wait(timeout=5), 0)
+            self.assertTrue(acquired.exists(), "child did not enter after parent released lock")
 
     def test_path_override_is_rejected_before_version_update(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
