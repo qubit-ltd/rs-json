@@ -58,6 +58,106 @@ fn test_unique_key_values_preserve_numbers_across_feature_unification() {
 }
 
 #[test]
+fn test_last_wins_number_representations_match_the_active_serde_json_backend() {
+    let negative_zero_bits = (-0.0_f64).to_bits();
+    let backend_negative_zero: Value = serde_json::from_str("-0").expect("the backend accepts -0");
+    let Value::Number(backend_negative_zero) = backend_negative_zero else {
+        panic!("the backend result is not a number");
+    };
+    assert!(backend_negative_zero.as_f64().is_some());
+    if supports_arbitrary_precision() {
+        match backend_negative_zero.to_string().as_str() {
+            "0" => assert_eq!(
+                backend_negative_zero.as_f64().map(f64::to_bits),
+                Some(0.0_f64.to_bits())
+            ),
+            "-0" => assert_eq!(
+                backend_negative_zero.as_f64().map(f64::to_bits),
+                Some(negative_zero_bits)
+            ),
+            representation => {
+                panic!("unexpected arbitrary-precision backend representation: {representation}")
+            }
+        }
+    } else {
+        assert_eq!(
+            backend_negative_zero.as_f64().map(f64::to_bits),
+            Some(negative_zero_bits)
+        );
+    }
+    for text in ["-0", "0.123456789012345678901234567890123456789"] {
+        let expected: Value = serde_json::from_str(text).expect("the backend accepts this number");
+        let Value::Number(expected_number) = expected else {
+            panic!("the backend result is not a number");
+        };
+        let mut decoder = JsonDecoder::unlimited();
+        let ordinary = decoder
+            .decode_value_last_wins_utf8(text.as_bytes())
+            .expect("the ordinary last-wins entry point accepts this number");
+        let Value::Number(ordinary_number) = ordinary.as_value() else {
+            panic!("the result is not a number");
+        };
+
+        let mut bounded_decoder = JsonDecoder::unlimited();
+        let bounded = bounded_decoder
+            .decode_value_last_wins_utf8_with_container_limit(text.as_bytes(), 0)
+            .expect("a scalar opens no containers");
+        let Value::Number(bounded_number) = bounded.as_value() else {
+            panic!("the result is not a number");
+        };
+
+        assert_eq!(
+            ordinary_number.as_f64().map(f64::to_bits),
+            expected_number.as_f64().map(f64::to_bits),
+            "number token {text}"
+        );
+        assert_eq!(
+            bounded_number.as_f64().map(f64::to_bits),
+            expected_number.as_f64().map(f64::to_bits),
+            "number token {text}"
+        );
+        if supports_arbitrary_precision() {
+            assert_eq!(
+                ordinary_number.to_string(),
+                expected_number.to_string(),
+                "number token {text}"
+            );
+            assert_eq!(
+                bounded_number.to_string(),
+                expected_number.to_string(),
+                "number token {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_last_wins_preserve_order_matches_backend_first_insertion_position() {
+    let text = r#"{"z":0,"a":1,"z":2}"#;
+    let expected: Value = serde_json::from_str(text).expect("the backend accepts this object");
+    let expected_keys: Vec<_> = expected.as_object().unwrap().keys().map(String::as_str).collect();
+    let expected_order = if expected_keys == ["z", "a"] {
+        vec!["z", "a"]
+    } else {
+        vec!["a", "z"]
+    };
+
+    let mut decoder = JsonDecoder::unlimited();
+    let ordinary = decoder.decode_value_last_wins_utf8(text.as_bytes()).unwrap();
+    let ordinary = ordinary.as_value().as_object().unwrap();
+    assert_eq!(ordinary.get("z"), Some(&Value::from(2)));
+    assert_eq!(ordinary.keys().map(String::as_str).collect::<Vec<_>>(), expected_order);
+
+    let mut bounded_decoder = JsonDecoder::unlimited();
+    let bounded = bounded_decoder
+        .decode_value_last_wins_utf8_with_container_limit(text.as_bytes(), 1)
+        .unwrap();
+    let bounded = bounded.as_value().as_object().unwrap();
+    assert_eq!(bounded.get("z"), Some(&Value::from(2)));
+    assert_eq!(bounded.keys().map(String::as_str).collect::<Vec<_>>(), expected_order);
+}
+
+#[test]
 fn test_unique_decoder_preserves_integer_union_and_rejects_overflow() {
     let unsigned: DuplicateKeyRejectingJsonValue = JsonDecoder::unlimited()
         .decode_unique_str("18446744073709551615")
@@ -221,7 +321,7 @@ fn test_json_value_encoder_f32_values_remain_strictly_encodable() {
 fn test_tree_number_measurement_uses_the_stored_representation() {
     for text in ["-0", "1.5", "18446744073709551615"] {
         let value: Value = serde_json::from_str(text).unwrap();
-        let expected = serde_json::to_vec(value.as_number().unwrap()).unwrap().len();
+        let expected = serde_json::to_vec(number_from_value(&value)).unwrap().len();
         let limits = JsonValueLimits::<JsonResource, usize>::builder()
             .max_number_bytes(expected)
             .build();
@@ -304,7 +404,7 @@ fn test_arbitrary_precision_tree_numbers_are_counted_without_float_conversion() 
     };
     for text in texts {
         let value: Value = serde_json::from_str(text).unwrap();
-        let expected = serde_json::to_vec(value.as_number().unwrap()).unwrap().len();
+        let expected = serde_json::to_vec(number_from_value(&value)).unwrap().len();
         let exact_limits = JsonValueLimits::<JsonResource, usize>::builder()
             .max_number_bytes(expected)
             .max_nodes(4)
@@ -381,10 +481,18 @@ fn test_arbitrary_precision_real_number_bytes_are_budgeted() {
 /// features.
 fn supports_arbitrary_precision() -> bool {
     match serde_json::from_str::<Value>("1e400") {
-        Ok(value) => value.as_number().is_some(),
+        Ok(Value::Number(_)) => true,
+        Ok(_) => panic!("the backend parsed a number as a non-number value"),
         Err(error) => {
             assert!(error.is_syntax());
             false
         }
+    }
+}
+
+fn number_from_value(value: &Value) -> &Number {
+    match value {
+        Value::Number(number) => number,
+        _ => panic!("the backend result is not a number"),
     }
 }

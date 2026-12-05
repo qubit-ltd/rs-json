@@ -14,6 +14,7 @@ use super::JsonLexicalAdmissionPolicy;
 use super::internal::JsonLexicalContainerFrame;
 use super::internal::json_lexical_cursor::JsonLexicalCursor;
 use super::json_lexical_consumer::JsonLexicalConsumer;
+use super::json_lexical_delimiter_check_timing::JsonLexicalDelimiterCheckTiming;
 use super::json_lexical_error::JsonLexicalError;
 use super::json_lexical_error_reason::JsonLexicalErrorReason;
 use super::json_lexical_event::JsonLexicalEvent;
@@ -44,6 +45,8 @@ where
     /// Determines whether token admission uses delimiter-first or token-first
     /// checks.
     admission_policy: JsonLexicalAdmissionPolicy,
+    /// Selects when a consumer scan checks number delimiters.
+    delimiter_check_timing: JsonLexicalDelimiterCheckTiming,
     /// Optional maximum root-inclusive depth; `None` adds no depth cap.
     depth_limit: Option<Q>,
     /// Optional maximum encoded bytes inside each string token, excluding
@@ -77,6 +80,7 @@ where
             has_value_limits,
             number_model: JsonNumberModel::Integer64,
             admission_policy: JsonLexicalAdmissionPolicy::Immediate,
+            delimiter_check_timing: JsonLexicalDelimiterCheckTiming::Immediate,
             depth_limit: None,
             max_encoded_string_bytes: None,
         }
@@ -105,6 +109,7 @@ where
             has_value_limits,
             number_model: JsonNumberModel::Integer64,
             admission_policy: JsonLexicalAdmissionPolicy::Immediate,
+            delimiter_check_timing: JsonLexicalDelimiterCheckTiming::Immediate,
             depth_limit: None,
             max_encoded_string_bytes: None,
         }
@@ -142,6 +147,25 @@ where
     /// This scanner configured with `policy`.
     pub(crate) const fn with_admission_policy(mut self, policy: JsonLexicalAdmissionPolicy) -> Self {
         self.admission_policy = policy;
+        self
+    }
+
+    /// Selects when consumer scans check the byte following a number token.
+    ///
+    /// Immediate checking reports an illegal suffix before consumer
+    /// materialization and number-byte admission. Deferred checking preserves
+    /// callback-first behavior for consumers whose contract depends on it.
+    ///
+    /// # Parameters
+    ///
+    /// * `timing` - Whether number delimiters are checked before or after
+    ///   consumer admission.
+    ///
+    /// # Returns
+    ///
+    /// This scanner configured with the requested delimiter-check timing.
+    pub(crate) const fn with_delimiter_check_timing(mut self, timing: JsonLexicalDelimiterCheckTiming) -> Self {
+        self.delimiter_check_timing = timing;
         self
     }
 
@@ -270,9 +294,9 @@ where
     /// scanner syntax or budget failures are returned as `Lexical`, except
     /// an encoded-string byte-limit violation, which is returned as
     /// `EncodedStringLimit`. A failed consumer callback stops further
-    /// callbacks and scanning immediately. The number delimiter is checked
-    /// after `before_number` and its event, so that callback does not
-    /// establish that the following delimiter or document is valid.
+    /// callbacks and scanning immediately. Number delimiter timing is selected
+    /// with [`Self::with_delimiter_check_timing`]; deferred timing lets a
+    /// consumer callback stop before the following delimiter is checked.
     ///
     /// # Type Parameters
     ///
@@ -307,7 +331,7 @@ where
         cursor.set_admission_policy(self.admission_policy);
         cursor.set_depth_limit(self.depth_limit);
         cursor.set_max_encoded_string_bytes(self.max_encoded_string_bytes);
-        cursor.set_defer_number_delimiter(true);
+        cursor.set_delimiter_check_timing(self.delimiter_check_timing);
         let mut consumer_error = None;
         let mut dispatch = |point| {
             let result = match point {

@@ -38,7 +38,8 @@ pub enum JsonDecodeErrorKind {
     InvalidJson,
     /// A valid document had an unexpected top-level kind.
     UnexpectedTopLevel,
-    /// A valid admitted document could not deserialize into the target type.
+    /// A valid admitted document could not materialize a protected value or
+    /// deserialize into the target type.
     Deserialize,
 }
 

@@ -14,7 +14,9 @@ use qubit_budget::json::JsonDecodeSession;
 use qubit_budget::json::JsonResource;
 use qubit_budget::json::JsonValueLimits;
 use qubit_json::decode::JsonDecodeErrorKind;
+use qubit_json::decode::JsonDecodeStage;
 use qubit_json::decode::JsonDecoder;
+use qubit_json::decode::JsonMaterializationErrorReason;
 use qubit_json::decode::JsonSyntaxErrorReason;
 use serde::Deserialize;
 use serde::Deserializer;
@@ -55,6 +57,11 @@ fn test_bounded_last_wins_failure_keeps_input_and_rolls_back_partial_value() {
         .decode_value_last_wins_utf8_with_container_limit(input, 2)
         .expect_err("the nested array exceeds the configured container limit");
     assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(error.stage(), JsonDecodeStage::Deserialize);
+    assert_eq!(
+        error.materialization_error_reason(),
+        Some(JsonMaterializationErrorReason::ContainerLimit { limit: 2 })
+    );
     assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
     assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
 
@@ -63,6 +70,7 @@ fn test_bounded_last_wins_failure_keeps_input_and_rolls_back_partial_value() {
         .decode_value_last_wins_utf8_with_container_limit(syntax, 0)
         .expect_err("later malformed syntax must override the recorded container limit");
     assert_eq!(error.kind(), JsonDecodeErrorKind::InvalidJson);
+    assert_eq!(error.materialization_error_reason(), None);
     assert_eq!(
         decoder.session().input_budget().unwrap().used(),
         input.len() + syntax.len()
@@ -85,6 +93,7 @@ fn test_last_wins_obeys_root_inclusive_depth_limit() {
         .decode_value_last_wins_utf8(b"[0]")
         .expect_err("a child beyond the root-inclusive depth limit must fail");
     assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+    assert_eq!(error.materialization_error_reason(), None);
 }
 
 /// Verifies escaped and direct Unicode text consume the same decoded payload.
@@ -319,6 +328,55 @@ fn test_decoder_seed_rejects_integer_outside_64_bit_range() {
         .decode_seed_utf8(IgnoreSeed, input)
         .expect_err("an integer above u64::MAX must be rejected");
     assert_eq!(error.kind(), JsonDecodeErrorKind::InvalidJson);
+}
+
+#[test]
+fn test_invalid_number_delimiter_precedes_number_byte_budget_for_owned_inputs() {
+    let input = "1e400x";
+    let limits = || {
+        JsonDecodeLimits::<JsonResource, usize>::builder()
+            .max_input_bytes(64)
+            .value_limits(
+                JsonValueLimits::<JsonResource, usize>::builder()
+                    .max_nodes(16)
+                    .number_bytes_limit(ResourceLimit::new(JsonResource::NumberBytes, 1))
+                    .build(),
+            )
+            .build()
+    };
+
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits()));
+    let error = decoder
+        .decode_value_str(input)
+        .expect_err("invalid number syntax must be checked before NumberBytes");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber
+    );
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits()));
+    let error = decoder
+        .decode_value_utf8(input.as_bytes())
+        .expect_err("invalid number syntax must be checked before NumberBytes");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber
+    );
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
+
+    let mut decoder = JsonDecoder::new(JsonDecodeSession::from_limits(limits()));
+    let error = decoder
+        .decode_value_input(&mut std::io::Cursor::new(input.as_bytes()))
+        .expect_err("invalid number syntax must be checked before NumberBytes");
+    assert_eq!(
+        error.syntax_error().unwrap().reason(),
+        qubit_json::decode::JsonSyntaxErrorReason::InvalidNumber
+    );
+    assert_eq!(decoder.session().input_budget().unwrap().used(), input.len());
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(0));
 }
 
 /// Verifies lexical limits reject input before a seed is invoked.

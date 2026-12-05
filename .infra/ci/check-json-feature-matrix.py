@@ -113,7 +113,15 @@ def copy_project(project_root: Path, destination: Path) -> None:
             raise FileNotFoundError(f"required matrix input is missing: {source}")
 
 
-def run_case(case: str, project_root: Path, temp_root: Path, target_dir: Path) -> None:
+def run_case(
+    case: str,
+    project_root: Path,
+    temp_root: Path,
+    target_dir: Path | None = None,
+) -> None:
+    if target_dir is None:
+        target_dir = cargo_target_dir(temp_root)
+
     case_parent = temp_root / case
     case_parent.mkdir()
     with tempfile.TemporaryDirectory(prefix=f"{case}-", dir=case_parent) as temporary:

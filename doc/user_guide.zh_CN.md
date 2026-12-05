@@ -1,6 +1,6 @@
 # Qubit JSON 用户手册
 
-本手册面向使用 `qubit-json` 0.12、Rust 1.94+ 的服务、配置读取器和数据管道。它说明如何在
+本手册面向使用 `qubit-json` 0.13、Rust 1.94+ 的服务、配置读取器和数据管道。它说明如何在
 调用方预算约束下准入 JSON，同时保留 Serde 数据模型；它不替代 `serde_json`，也不负责应用
 数据模式。
 
@@ -44,7 +44,7 @@
 
 ```toml
 [dependencies]
-qubit-json = "0.12"
+qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -57,13 +57,13 @@ serde_json = "1.0.135"
 本手册及两份 README 的 Rust 示例由根 crate 的[文档示例模块](../src/documentation_examples.rs)
 统一收录。普通示例可在仓库根目录运行 `cargo test --locked --doc`。
 JCS 示例使用 `rust,ignore` 围栏，因为它们依赖可选 feature；由依赖声明
-`qubit-json = { version = "0.12", features = ["jcs"] }` 启用。显式运行这些示例：
+`qubit-json = { version = "0.13", features = ["jcs"] }` 启用。显式运行这些示例：
 `cargo test --locked --doc --features jcs -- --include-ignored`。外部消费者 fixture
 也会验证同一批示例，且无需消费者自行声明同名 feature：
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`。
 serde_json 兼容矩阵同样测试根 crate，而非下游 fixture：以 `1.0.135` 基线和可解析到的最新版本，
 分别运行 `jcs`、`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种组合。
-基线来自 API 边界证据：`serde_json::Map::into_values()` 从 1.0.135 开始提供。manifest 要求
+最低基线为 1.0.135，具备所需的 `float_roundtrip`、`raw_value` 和 `unbounded_depth` feature。manifest 要求
 serde_json 1.0.135 或兼容的后续 1.x 版本。若现有锁文件需要更新，请先运行
 `cargo update -p serde_json`，再执行 locked 检查；若显式版本约束不兼容，须先放宽该约束。
 最低版本不要求启用 `arbitrary_precision` 或 `preserve_order`。
@@ -207,7 +207,7 @@ Ok::<(), Box<dyn std::error::Error>>(())
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 serde_json = "1.0.135"
 ```
 
@@ -811,6 +811,56 @@ fn main() -> Result<(), JsonDecodeError<JsonResource>> {
 }
 ```
 
+若需要保留最终成员并构造 `SafeJsonValue`，使用
+`decode_value_last_wins_utf8`；还需要限制同时打开的数组和对象时，使用
+`decode_value_last_wins_utf8_with_container_limit`。两者按解码后的键比较：在
+`{"x":1,"\u0078":2}` 中，后一个值会替换前一个。键不做 Unicode 规范化；
+`$serde_json::private::Number` 这样的字面键仍是普通键。启用 `preserve_order` 后，替换会保留
+首次插入位置。即使成员值随后会被覆盖，扫描器仍会把每个源成员计入 map-entry、node 等值限制；
+值预算用量暂存，并在解码失败时回滚。已接受的原始输入字节单独计费，后续失败不会撤销。
+
+可选的 `max_containers` 限制同时打开的数组和对象数量，容器根也计入；它独立于包含根值的结构深度
+`max_depth` 在词法准入期间检查，容器上限则在完整扫描后判定，因此扫描中的语法、数字或准入预算错误会优先返回。
+若最终返回容器上限错误，
+粗粒度 kind 为 `Deserialize`，`materialization_error_reason()` 返回 `ContainerLimit { limit }`。
+
+受保护值入口 `decode_value_str`、`decode_value_utf8` 和
+`decode_value_input` 会拒绝重复键。独立的 `decode_unique_str`、
+`decode_unique_utf8` 和 `decode_unique_seed_utf8` 同样要求键唯一，但会通过中间树构造拥有型目标，
+因此在 `arbitrary_precision` feature 统一时仍保留原生数字事件。只有两个显式的
+`decode_value_last_wins_utf8*` 方法会覆盖前值。
+
+下面的可执行示例展示字面 serde_json 私有形状键、同一解码键的两种写法、覆盖前对源成员的计量，
+以及容器上限失败的坐标和原因：
+
+```rust
+use qubit_budget::json::{JsonDecodeLimits, JsonResource};
+use qubit_json::decode::{DiagnosticPolicy, JsonDecodeErrorKind, JsonDecoder, JsonMaterializationErrorReason};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let input = r#"{"$serde_json::private::Number":"literal","x":1,"\u0078":2}"#;
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_map_entries(3)
+        .max_nodes(4)
+        .build();
+    let mut decoder = JsonDecoder::with_limits(limits);
+    let value = decoder.decode_value_last_wins_utf8(input.as_bytes())?;
+    assert_eq!(value.as_value()["$serde_json::private::Number"], "literal");
+    assert_eq!(value.as_value()["x"], 2);
+    assert_eq!(decoder.session().value_budget().used_nodes(), Some(4));
+
+    let mut limited = JsonDecoder::unlimited().with_diagnostic_policy(DiagnosticPolicy::Detailed);
+    let error = limited
+        .decode_value_last_wins_utf8_with_container_limit(b"[{}]", 1)
+        .expect_err("嵌套对象超过同时打开的容器上限");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(error.materialization_error_reason(), Some(JsonMaterializationErrorReason::ContainerLimit { limit: 1 }));
+    assert_eq!((error.line(), error.column()), (Some(1), Some(2)));
+    assert!(error.to_string().contains("maximum simultaneously open JSON containers exceeded"));
+    Ok(())
+}
+```
+
 唯一键路径会通过 `JsonDecodeError::materialization_error_reason()` 提供安全的构造原因。
 如果后续还要消费 `into_source()`，请先读取并保存原因：
 
@@ -834,8 +884,9 @@ fn main() -> Result<(), JsonDecodeError> {
 }
 ```
 
-重复键和防御性的无效数字物化失败会返回 `Some`。历史 `DepthLimit { limit }` 原因仍保留以兼容旧调用方，
-但共享 builder 当前不再产生它；准入、输入、配置预算和目标类型反序列化失败返回 `None`。原因不含键名或后端文本，
+重复键、受限 last-wins 的 `ContainerLimit { limit }` 和防御性的无效数字物化失败会返回 `Some`。历史
+`DepthLimit { limit }` 原因仍保留以兼容旧调用方，但共享 builder 当前不再产生它；结构性
+`max_depth` 超限作为预算错误返回。准入、输入、配置预算和目标类型反序列化失败返回 `None`。原因不含键名或后端文本，
 脱敏诊断下也能读取。`into_source()` 仍返回原有的
 `JsonDecodeErrorSource`；适配层若还需要原因，应先保存它。物化错误坐标继续使用从 1 开始的 UTF-8 字节列，
 只有 LF 会开始新行。
@@ -1034,14 +1085,15 @@ encoder 识别 serde_json 的两种精确私有 struct 协议：`RawValue` 与 `
 | `InvalidUtf8` | 字节输入不是合法 UTF-8 | `utf8_valid_up_to()`、`utf8_error_len()` |
 | `InvalidJson` | JSON 语法或数字契约不合法 | `syntax_error()`、`line()`、`column()` |
 | `UnexpectedTopLevel` | 仅接受对象或数组的方法收到错误的根类型 | `expected_top_level()`、`actual_top_level()` |
-| `Deserialize` | 已准入文档无法构造为请求的 Rust 类型 | `line()`、`column()`、唯一键路径的 `materialization_error_reason()`，以及详细诊断下的来源错误 |
+| `Deserialize` | 已准入文档无法物化受保护值或构造请求的 Rust 类型 | `line()`、`column()`、唯一键或受限 last-wins 的 `materialization_error_reason()`，以及详细诊断下的来源错误 |
 | `Read` | 输入源在文档解码完成前发生读取错误 | `read_error_kind()`、`raw_input_bytes()`；仅详细诊断保留 `read_error()` |
 
 对于 `InvalidJson`，`line()` 和 `column()` 使用词法扫描器提供的从 1 开始的坐标：列按
 UTF-8 字符计数，按字节计数的位置可通过 `syntax_error().offset()` 获取。LF、CRLF 和单独的
 CR 都会开始新行；CRLF 只算一个换行。对于 `Deserialize`，坐标保留 `serde_json` 从 1 开始的
-行号和字节列号；后端坐标为 0 时，访问器返回 `None`。唯一键物化错误按 token 前缀的字节计列，
-只有 LF 会开始新行。目标 seed 错误没有原始源码位置。规范化解码器报告规范化文本中的位置，
+行号和字节列号；后端坐标为 0 时，访问器返回 `None`。重复键物化错误指向第二个键的起始引号，
+受限 last-wins 容器错误指向首个超限容器的起始字节。这些物化坐标按字节计列，只有 LF 会开始新行。
+目标 seed 错误没有原始源码位置。规范化解码器报告规范化文本中的位置，
 不会映射回原始输入。启用 `Detailed` 诊断时，保留的 parser 来源错误可能按其后端格式化坐标，
 因此其文本坐标可能与结构化扫描器坐标不同。
 
@@ -1080,7 +1132,7 @@ reason 和源码坐标。validated 解码返回 `Decode` 错误时，错误中�
 | `Admission` | 准入解码后值所需的资源 |
 | `Parse` | 校验 JSON 语法和数字范围 |
 | `TopLevelCheck` | 检查根节点是否为要求的对象或数组 |
-| `Deserialize` | 构造请求的 Rust 类型 |
+| `Deserialize` | 物化受保护值或构造请求的 Rust 类型 |
 
 脱敏诊断只保留稳定分类和源坐标，不保留意外字节、token、键/值文本或 parser/Serde 来源。
 只有 `DiagnosticPolicy::Detailed` 会保留由输入产生的来源错误。严格解码通过
@@ -1091,6 +1143,67 @@ reason 和源码坐标。validated 解码返回 `Decode` 错误时，错误中�
 提供 `JsonEncodeError`、`JsonSyntaxError`、`JsonTreeProcessError` 和
 `JsonTreeMutateError`。JCS 解码另返回 `JcsDecodeError`：普通输入、预算和深度限制在 `Decode` 中，重复键由
 `DuplicateKey` 标识并带有源坐标；`MaterializationDepthLimit` 仅作为历史兼容变体保留。
+
+### 准入树之后适配 seed 错误
+
+应用先将 JSON 准入为受保护树，再运行自己的 Serde seed 时，seed 错误属于后续独立操作。下面的例子包装已有的
+`serde_json::Error`；适配器不会重新解析或准入，也无法从树中推断规范化长度或原文坐标。基于 Value 的
+反序列化器没有原始来源位置，但适配器仍记录调用方提供的原始字节长度。
+
+```rust
+use qubit_budget::json::JsonResource;
+use qubit_json::decode::{DiagnosticPolicy, JsonDecodeError, JsonDecodeErrorKind, JsonDecoder};
+use serde::de::{DeserializeSeed, Deserializer};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Record {
+    count: u64,
+}
+
+struct RecordSeed;
+
+impl<'de> DeserializeSeed<'de> for RecordSeed {
+    type Value = Record;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Record::deserialize(deserializer)
+    }
+}
+
+let input = r#"{"count":"not-an-integer"}"#;
+for policy in [DiagnosticPolicy::Redacted, DiagnosticPolicy::Detailed] {
+    let mut decoder = JsonDecoder::unlimited().with_diagnostic_policy(policy);
+    let tree = decoder.decode_value_str(input)?;
+    let serde_error = RecordSeed
+        .deserialize(tree.into_value())
+        .expect_err("字符串不能反序列化为 u64");
+    let error: JsonDecodeError<JsonResource> = JsonDecodeError::from_deserialization_error(
+        serde_error,
+        input.len(),
+        policy,
+    );
+
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Deserialize);
+    assert_eq!(error.raw_input_bytes(), input.len());
+    assert_eq!(error.normalized_input_bytes(), None);
+    assert_eq!(error.line(), None);
+    assert_eq!(error.column(), None);
+    match error.into_source() {
+        qubit_json::decode::JsonDecodeErrorSource::Deserialize { source, .. } => {
+            assert_eq!(source.is_some(), policy == DiagnosticPolicy::Detailed);
+        }
+        source => panic!("适配后的来源类型不符合预期：{source:?}"),
+    }
+}
+Ok::<(), JsonDecodeError<JsonResource>>(())
+```
+
+适配器仅在 `Detailed` 下保留来源错误。`Redacted` 仍保留稳定的 `Deserialize` 类别和构造时提供的元数据，
+但会丢弃 Serde 来源对象。
 
 上述脱敏边界针对库生成的诊断。`JsonValidatedDecodeError::Policy` 会保留数字策略回调返回的错误；
 当该错误实现 `Error + 'static` 时，`Error::source()` 可以取得它。外层错误的 `Display` 和

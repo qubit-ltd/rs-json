@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -82,30 +84,82 @@ class JsonFeatureMatrixTests(unittest.TestCase):
             self.assertFalse((destination / ".git").exists())
             self.assertFalse((destination / "target").exists())
 
-    def test_cargo_target_dir_prefers_inherited_path_with_temp_fallback(self) -> None:
+    def test_cargo_target_dir_uses_nonempty_override_and_temporary_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             temp_root = Path(temporary) / "matrix"
             configured = Path(temporary) / "shared-target"
 
-            with patch.dict(matrix.os.environ, {"CARGO_TARGET_DIR": str(configured)}):
-                self.assertEqual(matrix.cargo_target_dir(temp_root), configured)
+            for value in (str(configured), "", None):
+                with self.subTest(value=value), patch.dict(matrix.os.environ):
+                    if value is None:
+                        matrix.os.environ.pop("CARGO_TARGET_DIR", None)
+                    else:
+                        matrix.os.environ["CARGO_TARGET_DIR"] = value
+                    expected = configured if value else temp_root / "target"
+                    self.assertEqual(matrix.cargo_target_dir(temp_root), expected)
 
-            with patch.dict(matrix.os.environ):
-                matrix.os.environ.pop("CARGO_TARGET_DIR", None)
-                self.assertEqual(matrix.cargo_target_dir(temp_root), temp_root / "target")
+    def test_minimum_and_latest_entry_points_pass_target_dir_to_cargo_children(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            configured = str(Path(temporary) / "shared-target")
+
+            for case in ("minimum", "latest"):
+                with self.subTest(case=case), patch.dict(matrix.os.environ, {"CARGO_TARGET_DIR": configured}), patch.object(
+                    sys, "argv", [str(SCRIPT), "--case", case]
+                ), patch.object(matrix, "copy_project"), patch.object(
+                    matrix.subprocess, "run", side_effect=self.completed
+                ) as mocked_run:
+                    matrix.main()
+
+                commands = [call.args[0] for call in mocked_run.call_args_list]
+                self.assertEqual(sum(command[1] == "metadata" for command in commands), 2)
+                self.assertEqual(sum(command[1] == "update" for command in commands), 1)
+                self.assertEqual(sum(command[1] == "test" for command in commands), 8)
+                for call in mocked_run.call_args_list:
+                    self.assertEqual(call.kwargs["env"]["CARGO_TARGET_DIR"], configured)
+
+    def test_minimum_and_latest_entry_points_use_temp_target_when_unset_or_empty(self) -> None:
+        for case in ("minimum", "latest"):
+            for value in (None, ""):
+                with self.subTest(case=case, value=value), patch.dict(matrix.os.environ):
+                    if value is None:
+                        matrix.os.environ.pop("CARGO_TARGET_DIR", None)
+                    else:
+                        matrix.os.environ["CARGO_TARGET_DIR"] = value
+                    with patch.object(sys, "argv", [str(SCRIPT), "--case", case]), patch.object(
+                        matrix, "copy_project"
+                    ), patch.object(
+                        matrix.subprocess, "run", side_effect=self.completed
+                    ) as mocked_run:
+                        matrix.main()
+
+                    target_dirs = {
+                        call.kwargs["env"]["CARGO_TARGET_DIR"]
+                        for call in mocked_run.call_args_list
+                    }
+                    self.assertEqual(len(target_dirs), 1)
+                    target_dir = Path(target_dirs.pop())
+                    self.assertEqual(target_dir.name, "target")
+                    self.assertTrue(target_dir.parent.name.startswith("qubit-json-feature-matrix-"))
 
     def test_two_cases_run_root_manifest_and_all_eight_feature_sets(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"
             temp_root = Path(temporary) / "matrix"
-            target_dir = temp_root / "target"
             root.mkdir()
             temp_root.mkdir()
             self.make_project(root)
 
-            with patch.object(matrix.subprocess, "run", side_effect=self.completed) as mocked_run:
-                matrix.run_case("minimum", root, temp_root, target_dir)
-                matrix.run_case("latest", root, temp_root, target_dir)
+            caller_target = str(Path(temporary) / "caller-target")
+            with (
+                patch.dict(os.environ, {"CARGO_TARGET_DIR": caller_target}),
+                patch.object(matrix.subprocess, "run", side_effect=self.completed) as mocked_run,
+            ):
+                matrix.run_case("minimum", root, temp_root)
+                matrix.run_case("latest", root, temp_root)
+                for call in mocked_run.call_args_list:
+                    environment = call.kwargs.get("env")
+                    effective_env = os.environ if environment is None else environment
+                    self.assertEqual(effective_env.get("CARGO_TARGET_DIR"), caller_target)
 
             commands = [call.args[0] for call in mocked_run.call_args_list]
             updates = [command for command in commands if len(command) > 1 and command[1] == "update"]
@@ -149,7 +203,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
 
             with patch.object(matrix.subprocess, "run", side_effect=change_source):
                 with self.assertRaisesRegex(RuntimeError, "changed serde_json source"):
-                    matrix.run_case("minimum", root, temp_root, temp_root / "target")
+                    matrix.run_case("minimum", root, temp_root)
 
     def test_path_override_is_rejected_before_version_update(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -166,7 +220,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
 
             with patch.object(matrix.subprocess, "run", side_effect=path_source) as mocked_run:
                 with self.assertRaisesRegex(RuntimeError, "must resolve from crates.io"):
-                    matrix.run_case("latest", root, temp_root, temp_root / "target")
+                    matrix.run_case("latest", root, temp_root)
 
             self.assertEqual(mocked_run.call_count, 1)
             self.assertEqual(mocked_run.call_args.args[0][1], "metadata")
@@ -187,7 +241,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 ) if command[1] == "metadata" else subprocess.CompletedProcess(command, 0, "", ""),
             ):
                 with self.assertRaisesRegex(RuntimeError, "expected test baseline 1.0.135"):
-                    matrix.run_case("minimum", root, temp_root, temp_root / "target")
+                    matrix.run_case("minimum", root, temp_root)
 
     def test_failed_test_command_propagates(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -206,7 +260,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
 
             with patch.object(matrix.subprocess, "run", side_effect=fail_test):
                 with self.assertRaises(subprocess.CalledProcessError):
-                    matrix.run_case("minimum", root, temp_root, temp_root / "target")
+                    matrix.run_case("minimum", root, temp_root)
 
 
 if __name__ == "__main__":

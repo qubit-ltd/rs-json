@@ -38,7 +38,7 @@ pub enum JsonDecodeStage {
     Parse,
     /// Enforcing a top-level object or array contract.
     TopLevelCheck,
-    /// Materializing the requested Rust type.
+    /// Materializing a protected value or the requested Rust type.
     Deserialize,
 }
 

@@ -196,7 +196,8 @@ fn make_plan(input: &[u8], options: &JsonPrettyOptions, maximum: Option<usize>) 
     let mut attempt = session.begin_value();
     let scan = {
         let mut scanner = JsonLexicalScanner::new(attempt.value_transaction_mut(), false)
-            .with_number_model(JsonNumberModel::SyntaxOnly);
+            .with_number_model(JsonNumberModel::SyntaxOnly)
+            .with_delimiter_check_timing(crate::lexical::JsonLexicalDelimiterCheckTiming::Deferred);
         scanner.scan_with_consumer(input, &mut planner)
     };
     if let Err(error) = scan {

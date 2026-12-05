@@ -15,6 +15,7 @@ use qubit_budget::json::JsonMeasurement;
 use qubit_budget::json::JsonValueTransaction;
 
 use super::super::json_lexical_admission_policy::JsonLexicalAdmissionPolicy;
+use super::super::json_lexical_delimiter_check_timing::JsonLexicalDelimiterCheckTiming;
 use super::super::json_lexical_error::JsonLexicalError;
 use super::super::json_lexical_error_reason::JsonLexicalErrorReason;
 use super::super::json_lexical_event::JsonLexicalEvent;
@@ -50,8 +51,9 @@ where
     admission_policy: JsonLexicalAdmissionPolicy,
     /// Optional maximum root-inclusive value depth; the document root is one.
     depth_limit: Option<Q>,
-    /// Defers a number's delimiter check until after its consumer callbacks.
-    defer_number_delimiter: bool,
+    /// Selects when number delimiters are checked relative to consumer
+    /// callbacks.
+    delimiter_check_timing: JsonLexicalDelimiterCheckTiming,
     /// Optional maximum source bytes inside each string token, excluding its
     /// two quotes and including bytes used for escapes.
     max_encoded_string_bytes: Option<usize>,
@@ -90,7 +92,7 @@ where
             number_model: JsonNumberModel::Integer64,
             admission_policy: JsonLexicalAdmissionPolicy::Immediate,
             depth_limit: None,
-            defer_number_delimiter: false,
+            delimiter_check_timing: JsonLexicalDelimiterCheckTiming::Immediate,
             max_encoded_string_bytes: None,
             context: JsonDecodeContext::Value,
         }
@@ -144,19 +146,18 @@ where
         self.depth_limit = depth_limit;
     }
 
-    /// Controls whether a number delimiter is checked after consumer callbacks.
+    /// Selects whether a number delimiter is checked before or after consumer
+    /// callbacks.
     ///
-    /// When enabled by `scan_with_consumer`, the number callback and event run
-    /// before the following delimiter is validated. This lets a consumer stop
-    /// on a materialization error without scanning later syntax; it does not
-    /// change the delimiter rule when scanning continues.
+    /// Deferred timing lets a consumer stop on a materialization error without
+    /// scanning the following delimiter.
     ///
     /// # Parameters
     ///
-    /// * `defer` - Whether delimiter validation follows consumer callbacks.
+    /// * `timing` - Whether delimiter validation precedes or follows callbacks.
     #[inline]
-    pub(in crate::lexical) const fn set_defer_number_delimiter(&mut self, defer: bool) {
-        self.defer_number_delimiter = defer;
+    pub(in crate::lexical) const fn set_delimiter_check_timing(&mut self, timing: JsonLexicalDelimiterCheckTiming) {
+        self.delimiter_check_timing = timing;
     }
 
     /// Sets the maximum encoded source bytes per string token, excluding its
@@ -993,7 +994,9 @@ where
             }
             self.consume_digits()?;
         }
-        if !self.defer_number_delimiter && !Self::is_value_delimiter(self.peek()) {
+        if self.delimiter_check_timing == JsonLexicalDelimiterCheckTiming::Immediate
+            && !Self::is_value_delimiter(self.peek())
+        {
             return Err(self.syntax(JsonLexicalErrorReason::InvalidNumber));
         }
         Ok(self.offset - start)

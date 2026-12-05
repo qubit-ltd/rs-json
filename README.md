@@ -17,11 +17,11 @@ cleanup of JSON embedded in external text.
 
 ## Installation
 
-For the `0.12` version described by this checkout:
+For the `0.13` version described by this checkout:
 
 ```toml
 [dependencies]
-qubit-json = "0.12"
+qubit-json = "0.13"
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -30,7 +30,7 @@ Local checkout:
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", path = "../rs-json" }
+qubit-json = { version = "0.13", path = "../rs-json" }
 qubit-budget = { version = "0.10", features = ["json"] }
 serde_json = "1.0.135"
 ```
@@ -41,7 +41,7 @@ derived application types.
 To enable RFC 8785 canonical output, opt into the feature explicitly:
 
 ```toml
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 ```
 
 ## Quick start: decode an already aggregated, size-limited HTTP body
@@ -136,7 +136,7 @@ and pass an already constructed `serde_json::Value` to `JcsEncoder`:
 
 ```toml
 [dependencies]
-qubit-json = { version = "0.12", features = ["jcs"] }
+qubit-json = { version = "0.13", features = ["jcs"] }
 ```
 
 ```rust,ignore
@@ -211,6 +211,28 @@ commit boundaries explicit through `qubit-budget` sessions and transactions.
 `qubit-json` owns JSON normalization, lexical validation, text codecs, value
 construction, and traversal.
 
+### Choose duplicate-key behavior
+
+Use `decode_value_str`, `decode_value_utf8`, or `decode_value_input` when a
+protected `SafeJsonValue` tree must reject duplicate object keys. These are the
+three ordinary owned-value entry points; they do not use the typed unique-key
+intermediate-tree path. Use `decode_unique_str`, `decode_unique_utf8`, or
+`decode_unique_seed_utf8` when a typed owned result must reject duplicates and
+preserve native numeric Serde events across feature unification. For last-wins
+materialization into `SafeJsonValue`, the two APIs are
+`decode_value_last_wins_utf8` and
+`decode_value_last_wins_utf8_with_container_limit`. They match keys after JSON
+unescaping, replace the earlier value, and count every source member against
+value limits. With `preserve_order`, replacement retains the key's first
+insertion position. Value usage commits only on success; accepted raw input
+charges remain consumed after a later failure. The container-limited form has an
+independent open-container cap; root-inclusive `max_depth` is checked during
+admission, while the container cap is finalized after the full scan. A depth or
+other admission-budget failure, or a later syntax error, takes precedence. A
+returned cap failure has coarse kind `Deserialize` and exposes
+`ContainerLimit { limit }` through `materialization_error_reason()`. See the
+[duplicate object keys guide](doc/user_guide.md#duplicate-object-keys).
+
 ### Core types and API shapes
 
 The public API centers on codecs, owned documents, and tree visitors. In the
@@ -220,7 +242,7 @@ the arrows show successful input/output shapes; fallible operations return
 
 | Public API | Input → output | State and intended use |
 | --- | --- | --- |
-| `decode::JsonDecoder` | `&str` / `&[u8]` → `T` or `SafeJsonValue`; byte input → owned result | Retains a cumulative decode session and diagnostic policy. Use `decode_str` / `decode_utf8` for Serde targets, `decode_value_*` for a protected tree that rejects duplicate keys, or `validate_*` for validation only. |
+| `decode::JsonDecoder` | `&str` / `&[u8]` → `T` or `SafeJsonValue`; byte input → owned result | Retains a cumulative decode session and diagnostic policy. Use `decode_str` / `decode_utf8` for Serde targets, `decode_value_*` for a protected tree (the explicit `decode_value_last_wins_utf8*` methods keep the last duplicate), or `validate_*` for validation only. |
 | `decode::NormalizingJsonDecoder` | External text → `T`, or `prepare_*` → `NormalizedJsonDocument` | Applies an explicit `NormalizingJsonDecodePolicy` before strict decoding and retains a cumulative session. One-shot decoding requires `DeserializeOwned`. |
 | `decode::NormalizedJsonDocument<'input>` | Prepared document → normalized `&str` or later decoded `T` | Retains borrowed or owned text via `Cow<'input, str>`, plus original and normalized byte lengths. Use document-based decoding when results must borrow normalized text. |
 | `encode::JsonEncoder` | `&T: Serialize` → `Vec<u8>` or a byte output | Retains a cumulative encode session. Provides `to_vec`, `write_buffered`, and `write_incremental` for strict JSON output. |
@@ -370,10 +392,11 @@ renderer collection capacity, not an exact heap ceiling.
 `--all-features` covers this root crate's declared features. The compatibility
 matrix also runs the root crate tests against the `serde_json 1.0.135` baseline
 and the latest resolvable version, with eight combinations of `jcs`,
-`serde_json/arbitrary_precision`, and `serde_json/preserve_order`. The baseline
-is `1.0.135` because `serde_json::Map::into_values()` first appears there;
-this is the lowest compatible version established by that API boundary. The
-manifest requires serde_json 1.0.135 or a compatible later 1.x release. If an
+`serde_json/arbitrary_precision`, and `serde_json/preserve_order`. The minimum
+is `1.0.135`, which provides the required `float_roundtrip`, `raw_value`, and
+`unbounded_depth` features. The crate consumes map entries through the stable
+iterator interface. The manifest requires serde_json 1.0.135
+or a compatible later 1.x release. If an
 existing lockfile needs updating, run `cargo update -p serde_json` before
 locked checks. An explicit incompatible version constraint must first be
 relaxed. The minimum does not require enabling `arbitrary_precision` or

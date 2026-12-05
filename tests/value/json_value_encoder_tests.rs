@@ -1923,6 +1923,37 @@ mod migrated_projection {
     }
 
     #[test]
+    fn test_raw_value_projection_preserves_number_budget_failure() {
+        let raw = serde_json::value::RawValue::from_string(String::from("1e400"))
+            .expect("wide numeric spelling is valid RawValue JSON");
+        let limits = JsonValueLimits::<JsonResource, usize>::builder()
+            .max_nodes(16)
+            .max_number_bytes(1)
+            .build();
+        let mut budget = JsonValueBudget::new(limits);
+        let mut transaction = budget.transaction();
+        let result = JsonValueEncoder::new().encode_in_transaction(&raw, &mut transaction);
+
+        assert!(matches!(
+            result,
+            Err(qubit_json::value::JsonValueEncodeError::Budget(error))
+                if error.resource() == &JsonResource::NumberBytes
+        ));
+        assert_eq!(transaction.used_nodes(), Some(0));
+    }
+
+    #[test]
+    fn test_raw_value_projection_and_byte_encoding_keep_distinct_contracts() {
+        let raw = serde_json::value::RawValue::from_string(String::from("1.5"))
+            .expect("finite numeric spelling is valid RawValue JSON");
+        let bytes = super::JsonEncoder::unlimited().to_vec(&raw).unwrap();
+        let projected = JsonValueEncoder::new().encode(&raw).unwrap();
+
+        assert_eq!(bytes, b"1.5");
+        assert_eq!(projected, serde_json::json!(1.5));
+    }
+
+    #[test]
     fn test_projection_raw_value_accepts_129_container_levels() {
         let text = format!("{}0{}", "[".repeat(129), "]".repeat(129));
         let mut deserializer = serde_json::Deserializer::from_str(&text);

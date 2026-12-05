@@ -30,17 +30,81 @@ src/
 泛化的 `JsonDecodeEngine<'budget, R, Q>`。共享核心统一负责 session、lexical admission、数字契约、
 顶层类型检查、Serde 物化和 transaction 提交边界；各 facade 选择适用的输入规则与公开入口形态。
 
+普通受保护值入口 `JsonDecoder::decode_value_str`、`decode_value_utf8` 和
+`decode_value_input` 返回 `SafeJsonValue` 并拒绝重复对象键。独立的
+`decode_unique_str`、`decode_unique_utf8` 和 `decode_unique_seed_utf8` 同样拒绝重复键，
+但会通过中间树构造拥有型 typed 目标，以便在 `arbitrary_precision` feature 统一后仍提供原生数字
+Serde 事件。last-wins 只可通过 `decode_value_last_wins_utf8` 和
+`decode_value_last_wins_utf8_with_container_limit` 使用。
+
+### 拥有型 last-wins 解码
+
+`JsonDecoder::decode_value_last_wins_utf8` 在一次词法扫描中构造受保护的
+`SafeJsonValue`。带容器上限版本
+`decode_value_last_wins_utf8_with_container_limit` 额外限制同时打开的数组和对象数量
+（若根是容器，也计入）。键按 JSON 反转义后的字符串匹配，不做 Unicode 规范化。后续成员会替换
+相同解码键的值；启用 `serde_json/preserve_order` 后，map 保留首次插入时确定的位置。
+
+扫描器会把每个源成员计入值限制，包括后来被替换的值。值用量只在完整成功后提交；已接受的原始输入
+用量单独计费，后续语法、预算或物化失败不会撤销。可选容器上限独立于包含根值的结构深度
+`max_depth`：`max_depth` 在词法准入阶段检查，`max_containers` 则在完整扫描后检查。结构深度或其他准入
+预算错误可优先于容器上限；容器超限后，后续语法错误也可优先返回。上限记录首个超限容器的起始字节。
+若最终返回 `ContainerLimit { limit }`，普通错误 kind 仍为 `Deserialize`，
+`JsonDecodeError::materialization_error_reason()` 可读取结构化原因。
+
+数字会从源 lexeme 校验后再构造。普通契约要求小数和指数形式为有限值；受控值 builder 将 `-0`
+构造为浮点负零。启用 `serde_json/arbitrary_precision` 时，允许的长小数数值可以保留为 `Number`，
+无需强制经过有限 `f64`。这些入口使用共享 builder，不会隐式拒绝重复键；需要拒绝时使用
+`decode_value_utf8` 或唯一键入口。
+
 ## Normalizing facade
 
 `NormalizingJsonDecoder` 持有不可变 `NormalizingJsonDecodePolicy`，只执行显式配置的规则：空白、
 BOM、Markdown 围栏及字符串内控制字符处理。它不推测缺失的 JSON 标点或结构。
 
-`NormalizingJsonDecodePolicy` 只定义文本规范化和诊断行为，不拥有预算。调用方通过
-`NormalizingJsonDecoder::with_limits(policy, limits)` 显式传入 `JsonDecodeLimits`，或通过
-`NormalizingJsonDecoder::new(policy, session)` 复用唯一的 `JsonDecodeSession`。
-raw/normalized 输入字节以及 depth、nodes、collection、payload 等限制全部来自该 limits/session；
-只有明确传入 `JsonDecodeLimits::<qubit_budget::json::JsonResource, usize>::default()` 才表示无限预算。原始输入和规范化输入先累计，解码后
-value 的消耗暂存；完整强类型解码成功才提交 value 消耗，失败后输入消耗仍留在 session 中。
+`NormalizingJsonDecodePolicy` 只定义文本规范化和诊断行为，不拥有预算。限额属于
+`JsonDecodeLimits` 及由其创建的 `JsonDecodeSession`。
+`JsonDecodeLimits::new()`、`JsonDecodeLimits::default()` 和空的
+`JsonDecodeLimits::builder().build()` 都不会配置任何限额。`NormalizingJsonDecodePolicy`
+的 builder 配置规范化行为；空的策略 builder 不会配置解码限额。要使用无上限 session，可将上述空限额之一传给
+`NormalizingJsonDecoder::with_limits(policy, limits)`，或用它创建 session 后传给
+`NormalizingJsonDecoder::new(policy, session)`。`new()` 不会把有界 session 变成无上限；它会原样复用调用方传入的 session。
+
+例如，空限额允许解码该文档，而一字节的原始输入限额会以预算错误拒绝它：
+
+```rust
+use qubit_budget::json::{JsonDecodeLimits, JsonDecodeSession, JsonResource};
+use qubit_json::decode::{JsonDecodeErrorKind, NormalizingJsonDecodePolicy, NormalizingJsonDecoder};
+use serde_json::Value;
+
+fn main() {
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder().build();
+    let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+    assert!(decoder
+        .decode_str::<Value>("{}")
+        .expect("empty limits admit the document")
+        .is_object());
+
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_input_bytes(1_usize)
+        .build();
+    let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+    let error = decoder
+        .decode_str::<Value>("{}")
+        .expect_err("the raw input limit is one byte");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+
+    let unbounded = JsonDecodeSession::from_limits(
+        JsonDecodeLimits::<JsonResource, usize>::default(),
+    );
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let _decoder = NormalizingJsonDecoder::new(policy, unbounded);
+}
+```
+
+原始输入字节、规范化输入字节和解码后值的资源始终是独立计费维度。原始字节按原始输入限额计费；生成的规范化文本按规范化输入限额计费；depth、nodes、collection 和 payload 按值限额计费。原始输入和规范化输入先累计；解码后的 value 消耗暂存，完整强类型解码成功后才提交。解码失败后，已计入的输入消耗仍保留在 session 中。
 
 一次性 `decode_str`/`decode_utf8` 为避免让临时规范化缓冲区逃逸，只接受
 `DeserializeOwned`。需要借用反序列化、Serde seed 或重复物化时，调用方先通过
@@ -102,12 +166,13 @@ seed）。该路径先执行普通严格词法准入，并暂存源文档的 val
 配置深度超限则作为准入预算错误返回。目标 seed 自身的失败没有原文坐标。只有目标构造成功后才提交 value 计量；失败时
 已接受的输入计量仍保留。详见[重复对象键指南](user_guide.zh_CN.md#重复对象键)。
 
-`JsonDecodeError::materialization_error_reason()` 为唯一键构造失败提供可复制的旁路原因：
-`DuplicateKey` 或防御性的 `InvalidNumber`。历史 `DepthLimit { limit }` 原因因源码兼容而保留，
+`JsonDecodeError::materialization_error_reason()` 为共享值物化失败提供可复制的旁路原因，
+涵盖唯一键与受限 last-wins 构造：`DuplicateKey`、`ContainerLimit { limit }` 或防御性的 `InvalidNumber`。历史 `DepthLimit { limit }` 原因因源码兼容而保留，
 但共享 builder 当前不会产生它。其他解码失败返回 `None`。
 原因不受 `DiagnosticPolicy` 影响、不含输入文本，并会由 `Clone` 保留。调用 `into_source()` 前应先读取原因；
-`JsonDecodeErrorSource` 及其公开变体保持不变，因此现有粗粒度错误映射无需迁移。构造错误坐标仍按
-UTF-8 字节计列，列号从 1 开始，只有 LF 会开始新行。
+`JsonDecodeErrorSource` 及其公开变体保持不变，因此现有粗粒度错误映射无需迁移。普通目标反序列化坐标沿用
+Serde 后端的行列约定。词法语法错误的列按 UTF-8 字符计数；重复键与容器上限物化坐标指向问题键或容器
+起始处，列按字节计数且从 1 开始，仅 LF 开始新行。
 
 `JsonEncoder` 持有一个 `JsonEncodeSession`，提供 `to_vec`、`write_buffered` 和
 `write_incremental`。buffered 写入在完整字节序列可用后才写入目标；incremental 写入可在失败
@@ -150,8 +215,9 @@ JCS Value 构造复用共享 builder，没有独立固定容器上限；包含�
 当前 builder 不会产生该变体。`decode_input` 沿用读取到 EOF 并缓冲完整文档的流程，有限输入上限允许一个不计费的探测字节。
 预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。根 crate 兼容矩阵以
 `serde_json 1.0.135` 和可解析到的最新版本运行 `jcs`、`arbitrary_precision`、`preserve_order`
-的八种组合，测试对象是当前 crate 自身。最低基线 `1.0.135` 由 API 边界确定：
-`serde_json::Map::into_values()` 从此版本开始提供。manifest 要求 serde_json 1.0.135 或兼容的后续
+的八种组合，测试对象是当前 crate 自身。兼容基线 `1.0.135` 提供所需的
+`float_roundtrip`、`raw_value` 和 `unbounded_depth` feature；crate 通过稳定的迭代器接口消费 map 成员。
+manifest 要求 serde_json 1.0.135 或兼容的后续
 1.x 版本。若现有锁文件需要更新，请先运行 `cargo update -p serde_json`，再执行 locked 检查；若显式版本约束不兼容，须先放宽该约束。使用最低版本不需要启用 `arbitrary_precision` 或 `preserve_order`。
 
 `JsonValueEncoder` 使用同一个 RawValue 物化器，因此真正的 `serde_json::value::RawValue` payload 也遵循同一配置深度契约。
@@ -230,6 +296,11 @@ visitor 若创建新后代，需要自行限制回调工作量并确保遍历终
 基础设施 budget 失败和业务 visitor 失败。
 
 ## 公开错误模型
+
+应用将受保护树准入后再运行自己的 Serde seed 时，
+`JsonDecodeError::from_deserialization_error` 可以适配已经产生的
+`serde_json::Error`，不会重复解析或准入。[用户指南示例](user_guide.zh_CN.md#准入树之后适配-seed-错误)
+展示原始长度、不可用的规范化长度与来源坐标，以及 `Detailed`/`Redacted` 来源行为。
 
 公开错误和诊断类型按领域划分：
 

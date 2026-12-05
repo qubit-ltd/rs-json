@@ -39,6 +39,15 @@ facades only select whether normalization happens first and shape the public
 entry points. This avoids conflating trust boundaries or maintaining two
 error and accounting implementations.
 
+The ordinary protected-value methods `JsonDecoder::decode_value_str`,
+`decode_value_utf8`, and `decode_value_input` return `SafeJsonValue` and reject
+duplicate object keys. The separate `decode_unique_str`, `decode_unique_utf8`,
+and `decode_unique_seed_utf8` methods also reject duplicates, but produce an
+owned typed target from an intermediate tree to preserve native numeric Serde
+events across `arbitrary_precision` feature unification. Last-wins behavior is
+available only through `decode_value_last_wins_utf8` and
+`decode_value_last_wins_utf8_with_container_limit`.
+
 ### Owned unique-key decoding
 
 `JsonDecoder::decode_unique_str`, `decode_unique_utf8`, and
@@ -80,14 +89,49 @@ target construction succeeds; accepted input charges remain consumed on
 failure. See the [duplicate object keys guide](user_guide.md#duplicate-object-keys).
 
 `JsonDecodeError::materialization_error_reason()` adds a copyable side-channel
-reason for unique-key construction failures: `DuplicateKey` or defensive
+reason for shared value-materialization failures, including unique-key and
+bounded last-wins construction: `DuplicateKey`, `ContainerLimit { limit }`, or defensive
 `InvalidNumber`. The legacy `DepthLimit { limit }` reason remains for source
 compatibility but the shared builder does not currently produce it. Other
 decode failures return `None`. The reason is independent of `DiagnosticPolicy`, contains no
 input text, and is preserved by `Clone`. Read it before `into_source()`;
 `JsonDecodeErrorSource` and its public variants remain unchanged, so existing
-coarse error mappings remain compatible. Materialization coordinates retain
-one-based UTF-8 byte columns and LF line breaks.
+coarse error mappings remain compatible. Ordinary target-deserialization
+coordinates retain the Serde backend's line and column convention. Lexical
+syntax columns count UTF-8 characters; duplicate-key and container-limit
+materialization coordinates point to the offending key or container opening,
+use one-based byte columns, and treat LF as a line break.
+
+### Owned last-wins decoding
+
+`JsonDecoder::decode_value_last_wins_utf8` builds a protected `SafeJsonValue` in
+one lexical scan. Its bounded counterpart,
+`decode_value_last_wins_utf8_with_container_limit`, adds a cap on simultaneously
+open arrays and objects (the root counts when it is a container). Keys are
+compared after JSON unescaping, without Unicode normalization. A later member
+replaces the value for an equal decoded key; with `serde_json/preserve_order`,
+the map retains the position assigned at first insertion.
+
+The scanner charges every source member against value limits, including values
+that are later replaced. Those value charges commit only after complete success;
+accepted raw input charges are separate and remain consumed after syntax, budget,
+or materialization failure. The optional container cap is distinct from
+root-inclusive structural `max_depth`: `max_depth` is enforced during lexical
+admission, while `max_containers` is checked after a complete scan. A structural
+depth or other admission budget error can preempt the container cap; after a
+cap overflow, later syntax errors can also take precedence. The cap records
+the opening byte of the first over-limit container. If
+`ContainerLimit { limit }` is returned, the ordinary error kind stays `Deserialize`, and
+`JsonDecodeError::materialization_error_reason()` exposes the structured reason.
+
+Numbers are validated from source lexemes before construction. Fractional and
+exponent forms must be finite under the ordinary contract; `-0` becomes floating
+negative zero in the controlled value builder. When
+`serde_json/arbitrary_precision` is enabled, accepted long fractional values
+can retain their `Number` representation instead of being forced through a
+finite `f64`. These entry points use the shared builder and do not implicitly
+reject duplicates; use `decode_value_utf8` or the unique-key APIs when rejection
+is required.
 
 ## Normalizing facade
 
@@ -96,15 +140,60 @@ only applies explicitly configured rules: whitespace, BOM, Markdown fences,
 and control characters inside strings. It never guesses missing JSON
 punctuation or structure.
 
-The policy defines normalization and diagnostic behavior, not budgets. The
-caller supplies limits with
-`NormalizingJsonDecoder::with_limits(policy, limits)`, or reuses a
-`JsonDecodeSession` with `NormalizingJsonDecoder::new(policy, session)`.
-Raw and normalized input bytes, depth, nodes, collection sizes, and payload
-limits all come from that limits object or session. A default limits value is
-unlimited only when the caller explicitly selects it. Raw and normalized input
-are charged first; decoded-value charges remain staged until complete typed
-decoding succeeds. Input charges remain in the session after a failed decode.
+The policy defines normalization and diagnostic behavior, not budgets. Limits
+belong to `JsonDecodeLimits` and the `JsonDecodeSession` built from them.
+`JsonDecodeLimits::new()`, `JsonDecodeLimits::default()`, and an empty
+`JsonDecodeLimits::builder().build()` all leave every limit unconfigured. The
+builder for `NormalizingJsonDecodePolicy` configures normalization behavior; an
+empty policy builder does not configure decoding limits. To use an unbounded
+session, pass one of those empty limits values to
+`NormalizingJsonDecoder::with_limits(policy, limits)`, or build a session from
+it and pass that session to `NormalizingJsonDecoder::new(policy, session)`.
+`new()` does not make a bounded session unbounded: it reuses exactly the
+session supplied by the caller.
+
+For example, empty limits admit this document, while a one-byte raw input limit
+rejects it with a budget error:
+
+```rust
+use qubit_budget::json::{JsonDecodeLimits, JsonDecodeSession, JsonResource};
+use qubit_json::decode::{JsonDecodeErrorKind, NormalizingJsonDecodePolicy, NormalizingJsonDecoder};
+use serde_json::Value;
+
+fn main() {
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder().build();
+    let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+    assert!(decoder
+        .decode_str::<Value>("{}")
+        .expect("empty limits admit the document")
+        .is_object());
+
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
+        .max_input_bytes(1_usize)
+        .build();
+    let mut decoder = NormalizingJsonDecoder::with_limits(policy, limits);
+    let error = decoder
+        .decode_str::<Value>("{}")
+        .expect_err("the raw input limit is one byte");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+
+    let unbounded = JsonDecodeSession::from_limits(
+        JsonDecodeLimits::<JsonResource, usize>::default(),
+    );
+    let policy = NormalizingJsonDecodePolicy::builder().build();
+    let _decoder = NormalizingJsonDecoder::new(policy, unbounded);
+}
+```
+
+Raw input bytes, normalized input bytes, and decoded-value resources remain
+separate accounting dimensions. Raw bytes are charged against the raw-input
+limit; the resulting normalized text is charged against the normalized-input
+limit; depth, nodes, collection sizes, and payloads are charged against the
+value limits. Raw and normalized input are charged first; decoded-value charges
+remain staged until complete typed decoding succeeds. Input charges remain in
+the session after a failed decode.
 
 One-shot `decode_str` and `decode_utf8` require `DeserializeOwned`, so a
 temporary normalized buffer cannot escape the call. For borrowed decoding,
@@ -247,9 +336,10 @@ available for compatibility and return bare `serde_json::Value`. Pass
 The root-crate compatibility matrix runs all eight combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order` against
 serde_json 1.0.135 and the latest resolvable version. Version 1.0.135 is the
-lowest compatibility baseline because `serde_json::Map::into_values()`,
-which was added in that release, is used by the crate. Matrix commands target
-the root crate's own unit and integration tests. The manifest requires
+compatibility baseline and provides the required `float_roundtrip`, `raw_value`,
+and `unbounded_depth` features. The crate
+consumes map entries through the stable iterator interface. Matrix commands
+target the root crate's own unit and integration tests. The manifest requires
 serde_json 1.0.135 or a compatible later 1.x release. If an existing lockfile
 needs updating, run `cargo update -p serde_json` before locked checks. An
 explicit incompatible version constraint must first be relaxed. Using this
@@ -399,6 +489,13 @@ after all callbacks. A visitor that creates descendants is responsible for
 bounding its own callback work and ensuring that traversal terminates.
 
 ## Public error model
+
+When an application admits a protected tree and then runs its own Serde seed,
+`JsonDecodeError::from_deserialization_error` adapts the already-produced
+`serde_json::Error`; it does not repeat parsing or admission. The [user guide
+example](user_guide.md#adapt-a-seed-error-after-tree-admission) shows the raw
+length, unavailable normalized length and source coordinates, and the
+`Detailed`/`Redacted` source behavior.
 
 Public errors are divided by domain:
 
