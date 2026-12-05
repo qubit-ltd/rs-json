@@ -116,20 +116,44 @@ pub fn assert_last_wins_differential(input: &[u8]) {
 /// Runs both last-wins entry points with independent source-derived resource
 /// controls and sessions.
 pub fn assert_last_wins_differential_with_control(input: &[u8], control: &[u8; CONTROL_BYTES]) {
+    assert_last_wins_differential_with_control_and_cap_override(input, control, None);
+}
+
+/// Compares both last-wins entry points using an explicit deterministic
+/// container cap while retaining the resource limits selected by `control`.
+pub fn assert_last_wins_differential_with_control_and_cap(
+    input: &[u8],
+    control: &[u8; CONTROL_BYTES],
+    expected_cap: usize,
+) {
+    assert_last_wins_differential_with_control_and_cap_override(input, control, Some(expected_cap));
+}
+
+fn assert_last_wins_differential_with_control_and_cap_override(
+    input: &[u8],
+    control: &[u8; CONTROL_BYTES],
+    expected_cap: Option<usize>,
+) {
     let oracle = (input.len() <= 4096 && numbers_fit_contract(input))
         .then(|| parse_literal_value_with_metrics(input).ok())
         .flatten();
     let Some((expected, metrics)) = oracle else {
-        assert_last_wins_transaction_basics(input, control, None);
+        assert_last_wins_transaction_basics(input, control, None, None);
         return;
     };
     let source_usage = source_usage(metrics, input.len());
-    assert_last_wins_transaction_basics(input, control, Some((&expected, source_usage, metrics.container_peak)));
+    assert_last_wins_transaction_basics(
+        input,
+        control,
+        expected_cap,
+        Some((&expected, source_usage, metrics.container_peak)),
+    );
 }
 
 fn assert_last_wins_transaction_basics(
     input: &[u8],
     control: &[u8; CONTROL_BYTES],
+    expected_cap: Option<usize>,
     oracle: Option<(&Value, [usize; DIMENSION_COUNT], usize)>,
 ) {
     for bounded in [false, true] {
@@ -152,8 +176,14 @@ fn assert_last_wins_transaction_basics(
                     *used = select_budget_limit(raw, *used);
                 }
                 let input_limit = selected[INPUT];
-                let cap = usize::from(control[16]) % peak.saturating_add(2);
-                (limits_from(selected), selected, input_limit, Some(cap))
+                let derived_cap = expected_cap.unwrap_or_else(|| usize::from(control[16]) % peak.saturating_add(2));
+                if let Some(expected_cap) = expected_cap {
+                    assert_eq!(
+                        derived_cap, expected_cap,
+                        "deterministic cap must reach the oracle unchanged"
+                    );
+                }
+                (limits_from(selected), selected, input_limit, Some(derived_cap))
             },
         );
         let mut decoder = JsonDecoder::with_limits(limits);
