@@ -859,6 +859,7 @@ impl Input for OnlyInput {
 
 struct ZeroTerminatingInput {
     stage: usize,
+    prefix_offset: usize,
     tail_offset: usize,
     reads: usize,
 }
@@ -873,9 +874,14 @@ impl Input for ZeroTerminatingInput {
         }
         match self.stage {
             0 => {
-                output[index..index + 4].copy_from_slice(b"null");
-                self.stage = 1;
-                Ok(4)
+                let copied = (b"null".len() - self.prefix_offset).min(count);
+                output[index..index + copied]
+                    .copy_from_slice(&b"null"[self.prefix_offset..self.prefix_offset + copied]);
+                self.prefix_offset += copied;
+                if self.prefix_offset == b"null".len() {
+                    self.stage = 1;
+                }
+                Ok(copied)
             }
             1 => {
                 self.stage = 2;
@@ -893,9 +899,30 @@ impl Input for ZeroTerminatingInput {
 }
 
 #[test]
+fn test_json_decoder_stream_fixture_honors_read_count() {
+    let mut input = ZeroTerminatingInput {
+        stage: 0,
+        prefix_offset: 0,
+        tail_offset: 0,
+        reads: 0,
+    };
+    let mut byte = [0; 1];
+    for expected in b"null" {
+        assert_eq!(input.read(&mut byte).expect("the prefix byte must be readable"), 1);
+        assert_eq!(byte[0], *expected);
+    }
+    assert_eq!(input.read(&mut byte).expect("the fixture must expose its zero count"), 0);
+    let mut tail = [0; 5];
+    let count = input.read(&mut tail).expect("the tail must remain readable after zero progress");
+    assert_eq!(count, tail.len());
+    assert_eq!(&tail, b" true");
+}
+
+#[test]
 fn test_json_decoder_stream_first_zero_ends_document() {
     let mut input = ZeroTerminatingInput {
         stage: 0,
+        prefix_offset: 0,
         tail_offset: 0,
         reads: 0,
     };
@@ -907,9 +934,7 @@ fn test_json_decoder_stream_first_zero_ends_document() {
     );
     assert_eq!(input.reads, 2, "reading must stop at the first zero count");
     let mut tail = [0; 5];
-    let tail_capacity = tail.len();
-    let count =
-        unsafe { input.read_unchecked(&mut tail, 0, tail_capacity) }.expect("the unread tail must remain available");
+    let count = input.read(&mut tail).expect("the unread tail must remain available");
     assert_eq!(&tail[..count], b" true");
 
     let limits = JsonDecodeLimits::<JsonResource, usize>::builder()
@@ -918,6 +943,7 @@ fn test_json_decoder_stream_first_zero_ends_document() {
     let mut decoder = JsonDecoder::with_limits(limits);
     let mut input = ZeroTerminatingInput {
         stage: 0,
+        prefix_offset: 0,
         tail_offset: 0,
         reads: 0,
     };
