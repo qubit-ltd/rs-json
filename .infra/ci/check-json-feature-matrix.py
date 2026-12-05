@@ -177,6 +177,26 @@ def restore_lockfile_on_termination() -> Iterator[None]:
             signal.signal(signum, handler)
 
 
+@contextmanager
+def defer_termination_during_update() -> Iterator[Callable[[], int | None]]:
+    """Defer termination until a completed Cargo update can be recorded."""
+    previous = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
+    received: int | None = None
+
+    def defer(signum: int, _frame: object) -> None:
+        nonlocal received
+        if received is None:
+            received = signum
+
+    try:
+        for signum in previous:
+            signal.signal(signum, defer)
+        yield lambda: received
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def run_case(
     case: str,
     project_root: Path,
@@ -209,8 +229,12 @@ def run_case(
         ]
         if case == "minimum":
             update.extend(("--precise", BASELINE_SERDE_JSON))
-        run(update, env=environment)
-        record_expected()
+        with defer_termination_during_update() as pending_signal:
+            run(update, env=environment)
+            record_expected()
+            signum = pending_signal()
+        if signum is not None:
+            raise InterruptedError(f"feature matrix interrupted by signal {signum}")
 
         resolved_version, resolved_source = resolved_serde_json(manifest, env=environment)
         if resolved_source != original_source:
