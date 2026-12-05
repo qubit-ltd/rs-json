@@ -230,6 +230,36 @@ class JsonFeatureMatrixTests(unittest.TestCase):
 
                 self.assertEqual(lockfile.read_bytes(), original_lock)
 
+    def test_interruption_after_update_restores_original_lockfile(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "project"
+            temp_root = Path(temporary) / "matrix-temp"
+            temp_root.mkdir()
+            self.make_project(root)
+            lockfile = root / "Cargo.lock"
+            lockfile.chmod(0o640)
+            original_lock = lockfile.read_bytes()
+            original_mode = lockfile.stat().st_mode
+            updated_lock = b"updated by the matrix Cargo invocation\n"
+
+            def interrupt_after_update(
+                command: list[str], **kwargs: object
+            ) -> subprocess.CompletedProcess[str]:
+                if command[1] == "metadata":
+                    return subprocess.CompletedProcess(command, 0, metadata("1.0.154"), "")
+                if command[1] == "update":
+                    lockfile.write_bytes(updated_lock)
+                    handler = signal.getsignal(signal.SIGTERM)
+                    handler(signal.SIGTERM, None)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with patch.object(matrix.subprocess, "run", side_effect=interrupt_after_update):
+                with self.assertRaisesRegex(InterruptedError, str(signal.SIGTERM)):
+                    matrix.run_case("latest", root, temp_root)
+
+            self.assertEqual(lockfile.read_bytes(), original_lock)
+            self.assertEqual(lockfile.stat().st_mode, original_mode)
+
     def test_backup_directory_must_be_outside_project(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"
