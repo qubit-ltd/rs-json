@@ -20,6 +20,7 @@ use serde_json::Number;
 use serde_json::Value;
 
 use crate::internal::deserialize_reference_value;
+use crate::json_reference::replace_raw_value_protocol_key;
 
 /// Parses one complete JSON document while rejecting decoded duplicate keys.
 ///
@@ -27,9 +28,44 @@ use crate::internal::deserialize_reference_value;
 /// Nonnumeric containers retain source order while traversed, and ordinary
 /// object keys that resemble Serde JSON's private protocol keys remain data.
 pub fn parse_unique_literal_value(input: &[u8]) -> Result<Value, serde_json::Error> {
-    let mut deserializer = serde_json::Deserializer::from_slice(input);
+    let (parser_input, replacement_key) = replace_raw_value_protocol_key(input);
+    let mut deserializer = serde_json::Deserializer::from_slice(parser_input.as_ref());
     let ReferenceValue(value) = ReferenceValue::deserialize(&mut deserializer)?;
     deserializer.end()?;
+    restore_raw_value_protocol_key(value, &replacement_key)
+}
+
+/// Restores the literal protocol-looking key after the RawValue parser passes.
+fn restore_raw_value_protocol_key(mut value: Value, replacement_key: &str) -> Result<Value, serde_json::Error> {
+    match &mut value {
+        Value::Array(values) => {
+            for child in values {
+                *child = restore_raw_value_protocol_key(std::mem::take(child), replacement_key)?;
+            }
+        }
+        Value::Object(entries) => {
+            let replacements: Vec<_> = entries
+                .keys()
+                .filter(|key| key.as_str() == replacement_key)
+                .cloned()
+                .collect();
+            for key in replacements {
+                let child = entries
+                    .remove(&key)
+                    .expect("replacement key was collected from this map");
+                if entries.contains_key("$serde_json::private::RawValue") {
+                    return Err(<serde_json::Error as serde::de::Error>::custom(
+                        "duplicate reference key",
+                    ));
+                }
+                entries.insert("$serde_json::private::RawValue".to_owned(), child);
+            }
+            for child in entries.values_mut() {
+                *child = restore_raw_value_protocol_key(std::mem::take(child), replacement_key)?;
+            }
+        }
+        _ => {}
+    }
     Ok(value)
 }
 

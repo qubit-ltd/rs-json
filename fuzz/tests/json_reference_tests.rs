@@ -34,6 +34,10 @@ fn test_reference_preserves_private_raw_value_keys() {
         assert!(value.is_object());
         assert!(value.get("$serde_json::private::RawValue").is_some());
     }
+    let input = br#"{"value":"$serde_json::private::RawValue","$serde_json::private::RawValue":8}"#;
+    let value = parse_literal_value(input).expect("protocol-looking string values remain literal");
+    assert_eq!(value["value"], "$serde_json::private::RawValue");
+    assert_eq!(value["$serde_json::private::RawValue"], 8);
 }
 
 /// Encoding sorts keys; moving a private-looking key first cannot change data.

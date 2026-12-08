@@ -16,6 +16,7 @@ fn test_tree_invariants_accepts_descending_and_skipping_shapes() {
         b"\0[null,[],{},[1,2]]".as_slice(),
         "\0{\"secret\":\"root\",\"兄弟\":{\"secret\":\"child\",\"keep\":[1,2]},\"$serde_json::private::RawValue\":\"x\",\"z\":7}".as_bytes(),
         b"\x01{\"secret\":\"root\",\"nested\":{\"secret\":\"child\",\"items\":[1,2]}}".as_slice(),
+        b"\0{\"\":{\"z\":4,\"$serde_json::private::RawValue\":8}}".as_slice(),
     ] {
         assert_json_tree_invariants(input);
     }

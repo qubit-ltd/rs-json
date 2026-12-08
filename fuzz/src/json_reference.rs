@@ -7,6 +7,7 @@
 // =============================================================================
 //! JSON reference parsing that treats every object key as literal data.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde::Deserialize;
@@ -23,6 +24,8 @@ use serde_json::value::RawValue;
 
 /// Maximum number of nested containers accepted by this bounded fuzz oracle.
 const MAX_REFERENCE_CONTAINER_DEPTH: usize = 127;
+const RAW_VALUE_PROTOCOL_KEY: &[u8] = br#""$serde_json::private::RawValue""#;
+const RAW_VALUE_PROTOCOL_NAME: &str = "$serde_json::private::RawValue";
 
 /// Parses complete JSON bytes without interpreting private Serde object keys.
 ///
@@ -64,14 +67,72 @@ pub struct LiteralSourceMetrics {
 /// last-wins replacement.
 pub fn parse_literal_value_with_metrics(input: &[u8]) -> Result<(Value, LiteralSourceMetrics), serde_json::Error> {
     let mut metrics = LiteralSourceMetrics::default();
-    let mut parser = serde_json::Deserializer::from_slice(input);
+    let (parser_input, replacement_key) = replace_raw_value_protocol_key(input);
+    let mut parser = serde_json::Deserializer::from_slice(parser_input.as_ref());
     let value = LiteralValueSeed {
         container_depth: 0,
         metrics: &mut metrics,
+        replacement_key: &replacement_key,
     }
     .deserialize(&mut parser)?;
     parser.end()?;
     Ok((value, metrics))
+}
+
+/// Prevents serde_json's RawValue scanner from treating a literal object key
+/// as a nested RawValue protocol token. It restores the original key in the
+/// literal-value visitor after parsing.
+pub(crate) fn replace_raw_value_protocol_key(input: &[u8]) -> (Cow<'_, [u8]>, String) {
+    let mut suffix = 0_usize;
+    let replacement_key = loop {
+        let candidate = format!("__qubit_literal_raw_value_key_{suffix}__");
+        let encoded = serde_json::to_vec(&candidate).expect("string key serialization cannot fail");
+        if !contains_raw_key(input, &encoded) {
+            break candidate;
+        }
+        suffix += 1;
+    };
+    let replacement = serde_json::to_vec(&replacement_key).expect("string key serialization cannot fail");
+    if !contains_raw_key(input, RAW_VALUE_PROTOCOL_KEY) {
+        return (Cow::Borrowed(input), replacement_key);
+    }
+
+    let mut escaped = Vec::with_capacity(input.len().saturating_add(replacement.len()));
+    let mut offset = 0;
+    while offset < input.len() {
+        if input[offset..].starts_with(RAW_VALUE_PROTOCOL_KEY)
+            && is_object_key_at(input, offset, RAW_VALUE_PROTOCOL_KEY.len())
+        {
+            escaped.extend_from_slice(&replacement);
+            offset += RAW_VALUE_PROTOCOL_KEY.len();
+        } else {
+            escaped.push(input[offset]);
+            offset += 1;
+        }
+    }
+    (Cow::Owned(escaped), replacement_key)
+}
+
+/// Checks whether a JSON string token occurs as an object key.
+fn contains_raw_key(input: &[u8], key: &[u8]) -> bool {
+    (0..input.len()).any(|offset| input[offset..].starts_with(key) && is_object_key_at(input, offset, key.len()))
+}
+
+/// Reports whether an unescaped string token at `offset` is followed by a
+/// colon.
+fn is_object_key_at(input: &[u8], offset: usize, token_len: usize) -> bool {
+    if input.get(offset) != Some(&b'"') {
+        return false;
+    }
+    let escaped_quotes = input[..offset].iter().rev().take_while(|byte| **byte == b'\\').count();
+    if escaped_quotes % 2 != 0 {
+        return false;
+    }
+    let mut suffix = offset.saturating_add(token_len);
+    while input.get(suffix).is_some_and(u8::is_ascii_whitespace) {
+        suffix += 1;
+    }
+    input.get(suffix) == Some(&b':')
 }
 
 /// Serializes and reparses a value while treating every object key literally.
@@ -85,6 +146,7 @@ pub fn roundtrip_literal_value(value: &Value) -> Result<Value, serde_json::Error
 struct LiteralValueSeed<'metrics> {
     container_depth: usize,
     metrics: &'metrics mut LiteralSourceMetrics,
+    replacement_key: &'metrics str,
 }
 
 impl<'de> DeserializeSeed<'de> for LiteralValueSeed<'_> {
@@ -111,6 +173,7 @@ impl<'de> DeserializeSeed<'de> for LiteralValueSeed<'_> {
             .deserialize_any(LiteralValueVisitor {
                 container_depth: self.container_depth,
                 metrics: self.metrics,
+                replacement_key: self.replacement_key,
             })
             .map_err(D::Error::custom)?;
         parser.end().map_err(D::Error::custom)?;
@@ -122,6 +185,7 @@ impl<'de> DeserializeSeed<'de> for LiteralValueSeed<'_> {
 struct LiteralValueVisitor<'metrics> {
     container_depth: usize,
     metrics: &'metrics mut LiteralSourceMetrics,
+    replacement_key: &'metrics str,
 }
 
 impl<'de> Visitor<'de> for LiteralValueVisitor<'_> {
@@ -173,6 +237,7 @@ impl<'de> Visitor<'de> for LiteralValueVisitor<'_> {
         while let Some(value) = sequence.next_element_seed(LiteralValueSeed {
             container_depth: self.container_depth + 1,
             metrics: self.metrics,
+            replacement_key: self.replacement_key,
         })? {
             values.push(value);
             self.metrics.sequence_items = self.metrics.sequence_items.max(values.len());
@@ -188,11 +253,17 @@ impl<'de> Visitor<'de> for LiteralValueVisitor<'_> {
         while let Some(key) = object.next_key::<String>()? {
             entry_count += 1;
             self.metrics.map_entries = self.metrics.map_entries.max(entry_count);
+            let key = if key == self.replacement_key {
+                RAW_VALUE_PROTOCOL_NAME.to_owned()
+            } else {
+                key
+            };
             self.metrics.key_bytes = self.metrics.key_bytes.max(key.len());
             self.metrics.payload_bytes += key.len();
             let value = object.next_value_seed(LiteralValueSeed {
                 container_depth: self.container_depth + 1,
                 metrics: self.metrics,
+                replacement_key: self.replacement_key,
             })?;
             values.insert(key, value);
         }
