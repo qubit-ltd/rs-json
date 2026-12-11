@@ -38,12 +38,12 @@ jobs:
       - name: Prepare local path dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Install Miri toolchain
-        run: rustup toolchain install nightly-2026-06-05 --profile minimal --component miri
+        run: ./.infra/bin/rust-toolchain.sh install --field nightly_toolchain --component miri
       - name: Prepare Miri
-        run: cargo +nightly-2026-06-05 miri setup
+        run: cargo miri setup
       - name: Test mutable traversal with preserve_order
-        run: cargo +nightly-2026-06-05 miri test --locked --test tests --features serde_json/preserve_order value::traverse::json_tree_mutator_tests
+        run: cargo miri test --locked --test tests --features serde_json/preserve_order value::traverse::json_tree_mutator_tests
       - name: Test protected-value drop fallback
-        run: cargo +nightly-2026-06-05 miri test --locked --lib test_owner_drop_fallback_
+        run: cargo miri test --locked --lib test_owner_drop_fallback_
       - name: Test protected-value drop fallback with preserve_order
-        run: cargo +nightly-2026-06-05 miri test --locked --lib --features serde_json/preserve_order test_owner_drop_fallback_
+        run: cargo miri test --locked --lib --features serde_json/preserve_order test_owner_drop_fallback_

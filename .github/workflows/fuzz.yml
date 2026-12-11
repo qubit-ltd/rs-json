@@ -56,7 +56,7 @@ jobs:
             ${{ matrix.target }}-${{ matrix.profile }}-fuzz-corpus-${{ runner.os }}-
 
       - name: Install Rust nightly
-        run: rustup toolchain install nightly-2026-06-05 --profile minimal
+        run: ./.infra/bin/rust-toolchain.sh install --field nightly_toolchain
 
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --version 0.13.2 --locked
@@ -72,7 +72,7 @@ jobs:
           if [[ -n "$FUZZ_FEATURES" ]]; then
             feature_args=(--features "$FUZZ_FEATURES")
           fi
-          cargo +nightly-2026-06-05 fuzz run "$FUZZ_TARGET" "${feature_args[@]}" -- -max_total_time="$FUZZ_SECONDS" -max_len=4096
+          cargo fuzz run "$FUZZ_TARGET" "${feature_args[@]}" -- -max_total_time="$FUZZ_SECONDS" -max_len=4096
 
       - name: Save fuzz corpus
         if: always()
