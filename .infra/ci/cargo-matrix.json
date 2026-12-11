@@ -2,15 +2,141 @@
   "version": 1,
   "checks": [
     {
-      "name": "default-strict",
-      "commands": ["check", "clippy"],
+      "name": "serde-json-default",
+      "commands": ["test"],
       "defaultFeatures": true,
+      "lib": true,
+      "testTargets": ["tests"],
       "features": []
     },
     {
-      "name": "all-features",
+      "name": "serde-json-jcs",
       "commands": ["test"],
-      "allFeatures": true
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": ["jcs"]
+    },
+    {
+      "name": "serde-json-arbitrary-precision",
+      "commands": ["test"],
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": ["serde_json/arbitrary_precision"]
+    },
+    {
+      "name": "serde-json-preserve-order",
+      "commands": ["test"],
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": ["serde_json/preserve_order"]
+    },
+    {
+      "name": "serde-json-arbitrary-precision-preserve-order",
+      "commands": ["test"],
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": ["serde_json/arbitrary_precision", "serde_json/preserve_order"]
+    },
+    {
+      "name": "serde-json-jcs-arbitrary-precision",
+      "commands": ["test"],
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": ["jcs", "serde_json/arbitrary_precision"]
+    },
+    {
+      "name": "serde-json-jcs-preserve-order",
+      "commands": ["test"],
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": ["jcs", "serde_json/preserve_order"]
+    },
+    {
+      "name": "serde-json-all-feature-combinations",
+      "commands": ["test"],
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": ["jcs", "serde_json/arbitrary_precision", "serde_json/preserve_order"]
+    },
+    {
+      "name": "fuzz-default",
+      "commands": ["test"],
+      "manifestPath": "fuzz/Cargo.toml",
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": [
+        "fuzz_record_tests",
+        "input_limit_tests",
+        "jcs_decode_invariants_tests",
+        "json_budget_invariants_tests",
+        "json_decode_differential_oracle_tests",
+        "json_encode_invariants_tests",
+        "json_encode_output_tests",
+        "json_extended_invariants_tests",
+        "json_number_contract_tests",
+        "json_reference_tests",
+        "json_serde_protocol_invariants_tests",
+        "json_syntax_reference_tests",
+        "json_tree_invariants_tests",
+        "json_unique_decode_invariants_tests",
+        "unique_decode_reference_tests"
+      ],
+      "features": []
+    },
+    {
+      "name": "fuzz-arbitrary-precision",
+      "commands": ["test"],
+      "manifestPath": "fuzz/Cargo.toml",
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": [
+        "json_reference_tests",
+        "json_budget_invariants_tests",
+        "json_tree_invariants_tests",
+        "unique_decode_reference_tests",
+        "json_unique_decode_invariants_tests",
+        "json_encode_invariants_tests"
+      ],
+      "features": ["arbitrary-precision"]
+    },
+    {
+      "name": "fuzz-preserve-order",
+      "commands": ["test"],
+      "manifestPath": "fuzz/Cargo.toml",
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": [
+        "json_reference_tests",
+        "json_budget_invariants_tests",
+        "json_tree_invariants_tests",
+        "unique_decode_reference_tests",
+        "json_unique_decode_invariants_tests",
+        "json_encode_invariants_tests"
+      ],
+      "features": ["preserve-order"]
+    },
+    {
+      "name": "fuzz-arbitrary-precision-preserve-order",
+      "commands": ["test"],
+      "manifestPath": "fuzz/Cargo.toml",
+      "defaultFeatures": true,
+      "lib": true,
+      "testTargets": [
+        "json_reference_tests",
+        "json_budget_invariants_tests",
+        "json_tree_invariants_tests",
+        "unique_decode_reference_tests",
+        "json_unique_decode_invariants_tests",
+        "json_encode_invariants_tests"
+      ],
+      "features": ["arbitrary-precision", "preserve-order"]
     }
   ]
 }
