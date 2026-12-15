@@ -304,8 +304,8 @@ fn test_last_wins_source_container_peak_survives_duplicate_replacement() {
         }
         set_exact_payload_budget(&mut header);
         // The helper accepts the JSON payload directly; its control argument
-        // selects exact source budgets while the explicit cap reaches the oracle
-        // unchanged.
+        // selects exact source budgets while the explicit cap reaches the
+        // oracle unchanged.
         qubit_json_fuzz::json_budget_invariants::assert_last_wins_differential_with_control_and_cap(
             &input,
             &header,

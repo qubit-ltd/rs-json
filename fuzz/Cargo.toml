@@ -16,7 +16,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [dependencies]
 libfuzzer-sys = "^0.4"
-qubit-budget = { version = "^0.10", features = ["json"] }
+qubit-budget = { version = "^0.11", features = ["json"] , path = "../../rs-budget" }
 
 qubit-json = { features = ["jcs"] , version = "^0.13", path = "../" }
 serde = { version = "^1.0", features = ["derive"] }

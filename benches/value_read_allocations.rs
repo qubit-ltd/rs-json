@@ -106,8 +106,9 @@ fn main() {
                 let (left_value, equal_value, first_value, last_value) = if !is_view {
                     (&left, &equal, &first, &last)
                 } else {
-                    // The view wrapper keeps the same references alive for each measured call.
-                    // The branch is outside the measured operation.
+                    // The view wrapper keeps the same references alive for each
+                    // measured call. The branch is outside the measured
+                    // operation.
                     let equal_result = left_view == equal_view;
                     let first_result = left_view == first_view;
                     let last_result = left_view == last_view;

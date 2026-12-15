@@ -51,7 +51,8 @@ fn test_private_protocol_success_and_payload_oracles() {
 #[test]
 fn test_private_protocol_failures_are_classified_after_callback() {
     let cases = [
-        // Missing field, duplicated field, wrong field name, and non-string payload.
+        // Missing field, duplicated field, wrong field name, and non-string
+        // payload.
         (
             [0, 0, 1, 0, 0, 0, 0, 0, 0],
             "null",
