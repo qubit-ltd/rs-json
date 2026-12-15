@@ -8,6 +8,7 @@
 //! JSON reference parsing that treats every object key as literal data.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::Deserialize;
@@ -26,6 +27,8 @@ use serde_json::value::RawValue;
 const MAX_REFERENCE_CONTAINER_DEPTH: usize = 127;
 const RAW_VALUE_PROTOCOL_KEY: &[u8] = br#""$serde_json::private::RawValue""#;
 const RAW_VALUE_PROTOCOL_NAME: &str = "$serde_json::private::RawValue";
+const REPLACEMENT_KEY_PREFIX: &str = "__qubit_literal_raw_value_key_";
+const REPLACEMENT_KEY_PREFIX_BYTES: &[u8] = br#""__qubit_literal_raw_value_key_"#;
 
 /// Parses complete JSON bytes without interpreting private Serde object keys.
 ///
@@ -83,52 +86,88 @@ pub fn parse_literal_value_with_metrics(input: &[u8]) -> Result<(Value, LiteralS
 /// as a nested RawValue protocol token. It restores the original key in the
 /// literal-value visitor after parsing.
 pub(crate) fn replace_raw_value_protocol_key(input: &[u8]) -> (Cow<'_, [u8]>, String) {
+    let (protocol_spans, used_replacement_keys) = scan_protocol_object_keys(input);
     let mut suffix = 0_usize;
     let replacement_key = loop {
-        let candidate = format!("__qubit_literal_raw_value_key_{suffix}__");
-        let encoded = serde_json::to_vec(&candidate).expect("string key serialization cannot fail");
-        if !contains_raw_key(input, &encoded) {
+        let candidate = format!("{REPLACEMENT_KEY_PREFIX}{suffix}__");
+        if !used_replacement_keys.contains(&candidate) {
             break candidate;
         }
         suffix += 1;
     };
-    let replacement = serde_json::to_vec(&replacement_key).expect("string key serialization cannot fail");
-    if !contains_raw_key(input, RAW_VALUE_PROTOCOL_KEY) {
+    if protocol_spans.is_empty() {
         return (Cow::Borrowed(input), replacement_key);
     }
 
+    let replacement = serde_json::to_vec(&replacement_key).expect("string key serialization cannot fail");
     let mut escaped = Vec::with_capacity(input.len().saturating_add(replacement.len()));
-    let mut offset = 0;
-    while offset < input.len() {
-        if input[offset..].starts_with(RAW_VALUE_PROTOCOL_KEY)
-            && is_object_key_at(input, offset, RAW_VALUE_PROTOCOL_KEY.len())
-        {
-            escaped.extend_from_slice(&replacement);
-            offset += RAW_VALUE_PROTOCOL_KEY.len();
-        } else {
-            escaped.push(input[offset]);
-            offset += 1;
-        }
+    let mut cursor = 0;
+    for (start, end) in protocol_spans {
+        escaped.extend_from_slice(&input[cursor..start]);
+        escaped.extend_from_slice(&replacement);
+        cursor = end;
     }
+    escaped.extend_from_slice(&input[cursor..]);
     (Cow::Owned(escaped), replacement_key)
 }
 
-/// Checks whether a JSON string token occurs as an object key.
-fn contains_raw_key(input: &[u8], key: &[u8]) -> bool {
-    (0..input.len()).any(|offset| input[offset..].starts_with(key) && is_object_key_at(input, offset, key.len()))
+/// Scans object-key string tokens for literal or escaped `RawValue` protocol
+/// keys and existing replacement-key collisions.
+fn scan_protocol_object_keys(input: &[u8]) -> (Vec<(usize, usize)>, HashSet<String>) {
+    let mut protocol_spans = Vec::new();
+    let mut used_replacement_keys = HashSet::new();
+    let mut offset = 0;
+    while offset < input.len() {
+        if input[offset] != b'"' {
+            offset += 1;
+            continue;
+        }
+        let Some(end) = next_json_string_span(input, offset) else {
+            break;
+        };
+        if is_object_key_span(input, end) {
+            let token = &input[offset..end];
+            if token == RAW_VALUE_PROTOCOL_KEY {
+                protocol_spans.push((offset, end));
+            } else if token.contains(&b'\\') {
+                if let Ok(decoded) = serde_json::from_slice::<String>(token) {
+                    if decoded == RAW_VALUE_PROTOCOL_NAME {
+                        protocol_spans.push((offset, end));
+                    } else if decoded.starts_with(REPLACEMENT_KEY_PREFIX) {
+                        used_replacement_keys.insert(decoded);
+                    }
+                }
+            } else if token.starts_with(REPLACEMENT_KEY_PREFIX_BYTES)
+                && let Ok(decoded) = serde_json::from_slice::<String>(token)
+            {
+                used_replacement_keys.insert(decoded);
+            }
+        }
+        offset = end;
+    }
+    (protocol_spans, used_replacement_keys)
 }
 
-/// Reports whether an unescaped string token at `offset` is followed by a
-/// colon.
-fn is_object_key_at(input: &[u8], offset: usize, token_len: usize) -> bool {
-    if input.get(offset) != Some(&b'"') {
-        return false;
+/// Returns the exclusive end offset of a JSON string token starting at `start`.
+fn next_json_string_span(input: &[u8], start: usize) -> Option<usize> {
+    let mut index = start.checked_add(1)?;
+    while index < input.len() {
+        match input[index] {
+            b'\\' => {
+                index = index.checked_add(2)?;
+            }
+            b'"' => return Some(index + 1),
+            _ => {
+                index += 1;
+            }
+        }
     }
-    let escaped_quotes = input[..offset].iter().rev().take_while(|byte| **byte == b'\\').count();
-    if escaped_quotes % 2 != 0 {
-        return false;
-    }
-    let mut suffix = offset.saturating_add(token_len);
+    None
+}
+
+/// Reports whether a string token ending at `end` is followed by a colon.
+fn is_object_key_span(input: &[u8], end: usize) -> bool {
+    let mut suffix = end;
     while input.get(suffix).is_some_and(u8::is_ascii_whitespace) {
         suffix += 1;
     }

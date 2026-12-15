@@ -30,6 +30,11 @@ fn test_protected_number_path_feature_regression() {
     for input in [
         br#"{"z":1.5,"a":-0,"m":[1e2]}"#.as_slice(),
         br#"{"$serde_json::private::Number":"1.5","nested":[-0,1e2]}"#,
+        br#"{"$serde_json::private::RawValue":"1.5"}"#,
+        br#"{"$serde_json::private::RawValue":1.5}"#,
+        br#"{"\u0024serde_json::private::RawValue":1.5}"#,
+        br#"{"$serde_json::private::RawValue":1.5,"__qubit_literal_raw_value_key_0__":2.5}"#,
+        br#"{"nested":{"$serde_json::private::RawValue":1.5}}"#,
     ] {
         assert_protected_decode_invariants(input);
     }

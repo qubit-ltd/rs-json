@@ -38,12 +38,12 @@ use serde::de::SeqAccess;
 use serde::de::Visitor;
 use serde_json::Number;
 use serde_json::Value;
-use serde_json::from_slice;
 
 use crate::internal::deserialize_reference_value;
 use crate::json_number_contract::numbers_fit_contract;
 use crate::json_number_contract::parse_strict_reference_number;
 use crate::json_reference::parse_literal_value;
+use crate::json_reference::replace_raw_value_protocol_key;
 use crate::json_syntax_reference::validate_json_syntax;
 use crate::unique_decode_reference::parse_unique_literal_value;
 
@@ -285,9 +285,15 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
 /// Compares every validated number callback with a source-ordered Serde
 /// reference tree on the bounded shallow-input domain.
 fn assert_number_events_match_reference(input: &[u8], events: &[(Vec<JsonPathSegment>, String, usize)]) {
-    let reference: ReferenceJsonValue = from_slice(input).expect("protected success must parse as reference JSON");
+    let (parser_input, replacement_key) = replace_raw_value_protocol_key(input);
+    let mut deserializer = serde_json::Deserializer::from_slice(parser_input.as_ref());
+    let reference =
+        ReferenceJsonValue::deserialize(&mut deserializer).expect("protected success must parse as reference JSON");
+    deserializer
+        .end()
+        .expect("protected success must have no trailing input");
     let mut expected = Vec::new();
-    collect_reference_numbers(&reference, &mut Vec::new(), &mut expected);
+    collect_reference_numbers(&reference, &replacement_key, &mut Vec::new(), &mut expected);
     assert_eq!(
         events.len(),
         expected.len(),
@@ -391,6 +397,7 @@ impl<'de> Deserialize<'de> for ReferenceJsonValue {
 
 fn collect_reference_numbers(
     value: &ReferenceJsonValue,
+    replacement_key: &str,
     path: &mut Vec<JsonPathSegment>,
     output: &mut Vec<(Vec<JsonPathSegment>, Number)>,
 ) {
@@ -399,14 +406,19 @@ fn collect_reference_numbers(
         ReferenceJsonValue::Array(values) => {
             for (index, value) in values.iter().enumerate() {
                 path.push(JsonPathSegment::Index(index));
-                collect_reference_numbers(value, path, output);
+                collect_reference_numbers(value, replacement_key, path, output);
                 path.pop();
             }
         }
         ReferenceJsonValue::Object(values) => {
             for (key, value) in values {
-                path.push(JsonPathSegment::Key(key.clone()));
-                collect_reference_numbers(value, path, output);
+                let restored_key = if key == replacement_key {
+                    "$serde_json::private::RawValue".to_owned()
+                } else {
+                    key.clone()
+                };
+                path.push(JsonPathSegment::Key(restored_key));
+                collect_reference_numbers(value, replacement_key, path, output);
                 path.pop();
             }
         }

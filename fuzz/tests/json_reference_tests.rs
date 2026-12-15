@@ -29,11 +29,16 @@ fn test_reference_preserves_private_raw_value_keys() {
         br#"{"$serde_json::private::RawValue":""}"#.as_slice(),
         br#"{"$serde_json::private::RawValue":"null"}"#,
         br#"{"$serde_json::private::RawValue":8}"#,
+        br#"{"\u0024serde_json::private::RawValue":"1.5"}"#,
     ] {
         let value = parse_literal_value(input).expect("ordinary object keys must parse");
         assert!(value.is_object());
         assert!(value.get("$serde_json::private::RawValue").is_some());
     }
+    let collision_input = br#"{"$serde_json::private::RawValue":1,"__qubit_literal_raw_value_key_0__":2}"#;
+    let collision_value = parse_literal_value(collision_input).expect("replacement collision must remain literal");
+    assert_eq!(collision_value["$serde_json::private::RawValue"], 1);
+    assert_eq!(collision_value["__qubit_literal_raw_value_key_0__"], 2);
     let input = br#"{"value":"$serde_json::private::RawValue","$serde_json::private::RawValue":8}"#;
     let value = parse_literal_value(input).expect("protocol-looking string values remain literal");
     assert_eq!(value["value"], "$serde_json::private::RawValue");
