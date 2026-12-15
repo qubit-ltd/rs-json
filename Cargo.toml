@@ -1,6 +1,6 @@
 [package]
 name = "qubit-json"
-version = "0.13.3"
+version = "0.14.0"
 edition = "2024"
 rust-version = "1.100.1"
 autotests = false
@@ -56,7 +56,7 @@ stacker = "^0.1"
 serde_json_canonicalizer = { version = "^0.4", optional = true }
 thiserror = "^2.0"
 
-qubit-budget = { version = "^0.11", features = ["json"] , path = "../rs-budget" }
+qubit-budget = { version = "^0.11", features = ["json"] }
 qubit-io = "^0.20"
 
 [dev-dependencies]
