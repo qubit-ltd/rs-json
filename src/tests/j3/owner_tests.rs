@@ -16,7 +16,7 @@ use crate::value::internal::LexicalJsonValueBuilder;
 use crate::value::internal::SafeValueBuilder;
 
 #[test]
-fn test_owner_drop_uses_allocation_free_fallback_when_reserve_fails() {
+fn test_owner_drop_fallback_deep_chain_when_reserve_fails() {
     let mut value = Value::Null;
     for _ in 0..32 {
         value = Value::Array(vec![value]);
