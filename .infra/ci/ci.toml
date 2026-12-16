@@ -1,4 +1,5 @@
-tasks = ["style", "clippy", "coverage-cfg-clippy", "verify", "strict-doc", "readme", "release-build", "feature-matrix", "miri", "fuzz", "package", "coverage", "audit"]
+# The locked root + fuzz serde_json matrix runs in ci.yml's local matrix job.
+tasks = ["style", "clippy", "coverage-cfg-clippy", "verify", "strict-doc", "readme", "release-build", "miri", "fuzz", "package", "coverage", "audit"]
 
 [local]
 fuzz_mode = "smoke"

@@ -57,6 +57,15 @@ class JsonFeatureMatrixTests(unittest.TestCase):
         root.mkdir(parents=True)
         (root / "Cargo.toml").write_text('[package]\nname = "qubit-json"\n')
         (root / "Cargo.lock").write_bytes(b"original lock bytes\n")
+        fuzz = root / "fuzz"
+        fuzz.mkdir()
+        (fuzz / "Cargo.toml").write_text('[package]\nname = "qubit-json-fuzz"\n')
+        (fuzz / "Cargo.lock").write_bytes(b"original fuzz lock bytes\n")
+
+    def metadata_for_manifest(self, command: list[str], version: str) -> str:
+        manifest = Path(command[command.index("--manifest-path") + 1])
+        name = "qubit-json-fuzz" if manifest.parent.name == "fuzz" else "qubit-json"
+        return metadata(version, root_name=name)
 
     def test_script_has_no_source_copy_path(self) -> None:
         source = SCRIPT.read_text()
@@ -68,6 +77,16 @@ class JsonFeatureMatrixTests(unittest.TestCase):
         self.assertNotIn("cargo update", source)
         self.assertNotIn("--precise", source)
         self.assertNotIn("BASELINE_SERDE_JSON", source)
+
+    def test_ci_keeps_shared_jobs_and_adds_the_repo_local_locked_matrix(self) -> None:
+        workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
+        self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main", workflow)
+        self.assertIn("feature-matrix-enabled: false", workflow)
+        self.assertIn("locked-json-feature-matrix:", workflow)
+        self.assertIn("name: Feature matrix (serde-json-default)", workflow)
+        self.assertIn("run: python3 .infra/ci/check-json-feature-matrix.py", workflow)
+        self.assertNotIn("verify-extra-script:", workflow)
+        self.assertIn("miri-preserve-order:", workflow)
 
     def test_bilingual_matrix_documentation_describes_the_locked_version(self) -> None:
         root = SCRIPT.parents[2]
@@ -126,11 +145,12 @@ class JsonFeatureMatrixTests(unittest.TestCase):
 
         self.assertEqual(calls, [(SCRIPT.parents[2], Path(configured))])
 
-    def test_current_locked_version_runs_all_eight_feature_sets(self) -> None:
+    def test_locked_version_runs_all_twelve_root_and_fuzz_groups(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"
             self.make_project(root)
             lockfile = root / "Cargo.lock"
+            fuzz_lockfile = root / "fuzz" / "Cargo.lock"
             lockfile.chmod(0o640)
             original_lock = lockfile.read_bytes()
             original_mode = lockfile.stat().st_mode
@@ -141,30 +161,97 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 command: list[str], **kwargs: object
             ) -> subprocess.CompletedProcess[str]:
                 self.assertEqual(command[0], "cargo")
-                self.assertEqual(
-                    Path(command[command.index("--manifest-path") + 1]), root / "Cargo.toml"
-                )
+                manifest = Path(command[command.index("--manifest-path") + 1])
                 if command[1] == "metadata":
+                    self.assertIn(manifest, (root / "Cargo.toml", root / "fuzz" / "Cargo.toml"))
                     metadata_commands.append(command)
                     self.assertIn("--locked", command)
-                    return subprocess.CompletedProcess(command, 0, metadata("1.0.154"), "")
+                    return subprocess.CompletedProcess(
+                        command, 0, self.metadata_for_manifest(command, "1.0.154"), ""
+                    )
+                self.assertEqual(manifest, root / "Cargo.toml" if len(commands) < 8 else root / "fuzz" / "Cargo.toml")
                 commands.append(command)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
             with patch.object(matrix.subprocess, "run", side_effect=cargo):
                 matrix.run_matrix(root, Path(temporary) / "target")
 
-            self.assertEqual(len(metadata_commands), 1)
-            self.assertEqual(len(commands), 8)
+            self.assertEqual(len(metadata_commands), 2)
+            self.assertEqual(len(commands), 12)
             self.assertTrue(all(command[1] == "test" for command in commands))
             self.assertTrue(all("--locked" in command for command in commands))
-            features = [
+            root_commands = commands[:8]
+            fuzz_commands = commands[8:]
+            self.assertTrue(
+                all(
+                    Path(command[command.index("--manifest-path") + 1]) == root / "Cargo.toml"
+                    for command in root_commands
+                )
+            )
+            self.assertTrue(
+                all(
+                    Path(command[command.index("--manifest-path") + 1]) == root / "fuzz" / "Cargo.toml"
+                    for command in fuzz_commands
+                )
+            )
+            self.assertTrue(all("--lib" in command for command in commands))
+            root_features = [
                 command[command.index("--features") + 1] if "--features" in command else ""
-                for command in commands
+                for command in root_commands
             ]
-            self.assertEqual(features, list(matrix.FEATURE_SETS))
+            fuzz_features = [
+                command[command.index("--features") + 1] if "--features" in command else ""
+                for command in fuzz_commands
+            ]
+            self.assertEqual(root_features, list(matrix.FEATURE_SETS))
+            self.assertEqual(fuzz_features, list(matrix.FUZZ_FEATURE_SETS))
+            self.assertEqual(
+                [
+                    [
+                        command[index + 1]
+                        for index, argument in enumerate(command[:-1])
+                        if argument == "--test"
+                    ]
+                    for command in fuzz_commands
+                ],
+                [list(targets) for targets in matrix.FUZZ_TEST_TARGETS],
+            )
+            expected_root = []
+            for features in matrix.FEATURE_SETS:
+                command = [
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "--manifest-path",
+                    str(root / "Cargo.toml"),
+                    "--lib",
+                    "--test",
+                    "tests",
+                ]
+                if features:
+                    command.extend(("--features", features))
+                expected_root.append(command)
+            expected_fuzz = []
+            for features, targets in zip(
+                matrix.FUZZ_FEATURE_SETS, matrix.FUZZ_TEST_TARGETS, strict=True
+            ):
+                command = [
+                    "cargo",
+                    "test",
+                    "--locked",
+                    "--manifest-path",
+                    str(root / "fuzz" / "Cargo.toml"),
+                    "--lib",
+                ]
+                if features:
+                    command.extend(("--features", features))
+                for target in targets:
+                    command.extend(("--test", target))
+                expected_fuzz.append(command)
+            self.assertEqual(commands, expected_root + expected_fuzz)
             self.assertEqual(lockfile.read_bytes(), original_lock)
             self.assertEqual(lockfile.stat().st_mode, original_mode)
+            self.assertEqual(fuzz_lockfile.read_bytes(), b"original fuzz lock bytes\n")
 
     def test_external_lockfile_edit_during_matrix_is_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -178,7 +265,9 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 command: list[str], **kwargs: object
             ) -> subprocess.CompletedProcess[str]:
                 if command[1] == "metadata":
-                    return subprocess.CompletedProcess(command, 0, metadata("1.0.154"), "")
+                    return subprocess.CompletedProcess(
+                        command, 0, self.metadata_for_manifest(command, "1.0.154"), ""
+                    )
                 commands.append(command)
                 if len(commands) == 1:
                     lockfile.write_bytes(external_edit)
@@ -200,7 +289,9 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 command: list[str], **kwargs: object
             ) -> subprocess.CompletedProcess[str]:
                 if command[1] == "metadata":
-                    return subprocess.CompletedProcess(command, 0, metadata("1.0.154"), "")
+                    return subprocess.CompletedProcess(
+                        command, 0, self.metadata_for_manifest(command, "1.0.154"), ""
+                    )
                 raise subprocess.CalledProcessError(101, command)
 
             with patch.object(matrix.subprocess, "run", side_effect=fail_first_test):
@@ -220,7 +311,16 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 return subprocess.CompletedProcess(
                     command,
                     0,
-                    metadata("1.0.154", source="path+file:///tmp/serde_json"),
+                    metadata(
+                        "1.0.154",
+                        root_name=(
+                            "qubit-json-fuzz"
+                            if Path(command[command.index("--manifest-path") + 1]).parent.name
+                            == "fuzz"
+                            else "qubit-json"
+                        ),
+                        source="path+file:///tmp/serde_json",
+                    ),
                     "",
                 )
 

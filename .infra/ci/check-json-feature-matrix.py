@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test the root crate's serde_json feature combinations with its locked version."""
+"""Test root and fuzz serde_json combinations using their locked version."""
 
 from __future__ import annotations
 
@@ -21,6 +21,55 @@ FEATURE_SETS = (
     "jcs,serde_json/preserve_order",
     "jcs,serde_json/arbitrary_precision,serde_json/preserve_order",
 )
+FUZZ_FEATURE_SETS = (
+    "",
+    "arbitrary-precision",
+    "preserve-order",
+    "arbitrary-precision,preserve-order",
+)
+FUZZ_TEST_TARGETS = (
+    (
+        "fuzz_record_tests",
+        "input_limit_tests",
+        "jcs_decode_invariants_tests",
+        "json_budget_invariants_tests",
+        "json_decode_differential_oracle_tests",
+        "json_encode_invariants_tests",
+        "json_encode_output_tests",
+        "json_extended_invariants_tests",
+        "json_number_contract_tests",
+        "json_reference_tests",
+        "json_serde_protocol_invariants_tests",
+        "json_syntax_reference_tests",
+        "json_tree_invariants_tests",
+        "json_unique_decode_invariants_tests",
+        "unique_decode_reference_tests",
+    ),
+    (
+        "json_reference_tests",
+        "json_budget_invariants_tests",
+        "json_tree_invariants_tests",
+        "unique_decode_reference_tests",
+        "json_unique_decode_invariants_tests",
+        "json_encode_invariants_tests",
+    ),
+    (
+        "json_reference_tests",
+        "json_budget_invariants_tests",
+        "json_tree_invariants_tests",
+        "unique_decode_reference_tests",
+        "json_unique_decode_invariants_tests",
+        "json_encode_invariants_tests",
+    ),
+    (
+        "json_reference_tests",
+        "json_budget_invariants_tests",
+        "json_tree_invariants_tests",
+        "unique_decode_reference_tests",
+        "json_unique_decode_invariants_tests",
+        "json_encode_invariants_tests",
+    ),
+)
 
 
 def run(command: list[str], *, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -32,7 +81,9 @@ def run(command: list[str], *, env: dict[str, str]) -> subprocess.CompletedProce
         raise
 
 
-def resolved_serde_json(manifest: Path, *, env: dict[str, str]) -> tuple[str, str | None]:
+def resolved_serde_json(
+    manifest: Path, expected_root: str, *, env: dict[str, str]
+) -> tuple[str, str | None]:
     command = [
         "cargo",
         "metadata",
@@ -52,9 +103,9 @@ def resolved_serde_json(manifest: Path, *, env: dict[str, str]) -> tuple[str, st
 
     packages = {package["id"]: package for package in metadata["packages"]}
     root_package = packages.get(root_id)
-    if root_package is None or root_package["name"] != "qubit-json":
+    if root_package is None or root_package["name"] != expected_root:
         name = None if root_package is None else root_package["name"]
-        raise RuntimeError(f"expected root package qubit-json, found {name!r}")
+        raise RuntimeError(f"expected root package {expected_root}, found {name!r}")
 
     nodes = {node["id"]: node for node in resolve["nodes"]}
     reachable = set()
@@ -97,8 +148,17 @@ def run_matrix(project_root: Path, target_dir: Path) -> None:
     environment = dict(os.environ)
     environment["CARGO_TARGET_DIR"] = str(target_dir)
 
-    version, source = resolved_serde_json(manifest, env=environment)
+    version, source = resolved_serde_json(manifest, "qubit-json", env=environment)
+    fuzz_manifest = project_root / "fuzz" / "Cargo.toml"
+    fuzz_version, fuzz_source = resolved_serde_json(
+        fuzz_manifest, "qubit-json-fuzz", env=environment
+    )
     require_crates_io_source(source)
+    require_crates_io_source(fuzz_source)
+    if fuzz_version != version:
+        raise RuntimeError(
+            f"root and fuzz locks resolve different serde_json versions: {version} vs {fuzz_version}"
+        )
     print(
         f"Locked serde_json {version}; source: {source or 'local path'}",
         flush=True,
@@ -119,6 +179,23 @@ def run_matrix(project_root: Path, target_dir: Path) -> None:
         ]
         if features:
             command.extend(("--features", features))
+        run(command, env=environment)
+
+    for features, targets in zip(FUZZ_FEATURE_SETS, FUZZ_TEST_TARGETS, strict=True):
+        label = features or "(default)"
+        print(f"serde_json {version}; fuzz features: {label}", flush=True)
+        command = [
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            str(fuzz_manifest),
+            "--lib",
+        ]
+        if features:
+            command.extend(("--features", features))
+        for target in targets:
+            command.extend(("--test", target))
         run(command, env=environment)
 
 

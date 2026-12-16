@@ -25,6 +25,25 @@ jobs:
       pages: write
       id-token: write
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
+    with:
+      feature-matrix-enabled: false
+
+  locked-json-feature-matrix:
+    name: Feature matrix (serde-json-default)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Install project build toolchain
+        run: ./.infra/bin/rust-toolchain.sh install --field build_toolchain
+      - name: Prepare local path dependencies
+        run: ./.infra/bin/prepare-local-path-dependencies.sh
+      - name: Run locked root and fuzz feature matrix
+        run: python3 .infra/ci/check-json-feature-matrix.py
 
   miri-preserve-order:
     runs-on: ubuntu-latest
