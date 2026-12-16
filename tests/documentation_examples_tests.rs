@@ -59,11 +59,27 @@ fn rust_blocks(markdown: &str, document: &str) -> RustScan {
     let mut active: Option<Fence> = None;
 
     for (index, line) in markdown.lines().enumerate() {
-        let trimmed = line.trim_start();
+        let mut indent_columns = 0;
+        let mut content_start = 0;
+        for (byte_index, ch) in line.char_indices() {
+            match ch {
+                ' ' => indent_columns += 1,
+                '\t' => indent_columns = (indent_columns / 4 + 1) * 4,
+                _ => {
+                    content_start = byte_index;
+                    break;
+                }
+            }
+            content_start = byte_index + ch.len_utf8();
+        }
+        let content = &line[content_start..];
         if let Some(fence) = active.as_mut() {
-            let marker_length = trimmed.chars().take_while(|ch| *ch == fence.marker).count();
-            let trailing = &trimmed[marker_length..];
-            if marker_length >= fence.length && trailing.chars().all(char::is_whitespace) {
+            let marker_length = content.chars().take_while(|ch| *ch == fence.marker).count();
+            let trailing = &content[marker_length * fence.marker.len_utf8()..];
+            if indent_columns < 4
+                && marker_length >= fence.length
+                && trailing.chars().all(char::is_whitespace)
+            {
                 if fence.collecting_rust {
                     blocks.push(RustBlock {
                         fence_line: fence.line,
@@ -77,15 +93,18 @@ fn rust_blocks(markdown: &str, document: &str) -> RustScan {
                 fence.body.push('\n');
             }
         } else {
-            let marker = trimmed.chars().next();
+            if indent_columns >= 4 {
+                continue;
+            }
+            let marker = content.chars().next();
             let Some(marker @ ('`' | '~')) = marker else {
                 continue;
             };
-            let length = trimmed.chars().take_while(|ch| *ch == marker).count();
+            let length = content.chars().take_while(|ch| *ch == marker).count();
             if length < 3 {
                 continue;
             }
-            let info = &trimmed[marker.len_utf8() * length..];
+            let info = &content[marker.len_utf8() * length..];
             let language = info.trim();
             let collecting_rust = language == "rust" || language.starts_with("rust,");
             active = Some(Fence {
@@ -183,6 +202,32 @@ fn test_markdown_scanner_ignores_rust_looking_text_inside_longer_fence() {
     assert_eq!(errors.len(), 2, "{errors:?}");
     assert!(errors[0].contains("rustdoc hidden line"), "{errors:?}");
     assert!(errors[1].contains("must use rust,ignore"), "{errors:?}");
+}
+
+#[test]
+fn test_markdown_scanner_does_not_open_indented_fence_outside_rust() {
+    let markdown = "    ````text\n```rust\n# let value = 1;\n```\n";
+    let blocks = rust_blocks(markdown, "fixture.md").blocks;
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].fence_line, 2);
+    assert_eq!(blocks[0].body, "# let value = 1;\n");
+
+    let errors = inspect_document("fixture.md", markdown);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("rustdoc hidden line"), "{errors:?}");
+}
+
+#[test]
+fn test_markdown_scanner_keeps_indented_fence_marker_inside_rust_body() {
+    let markdown = "```rust\n    ````text\n# let value = 1;\n```\n";
+    let blocks = rust_blocks(markdown, "fixture.md").blocks;
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].fence_line, 1);
+    assert_eq!(blocks[0].body, "    ````text\n# let value = 1;\n");
+
+    let errors = inspect_document("fixture.md", markdown);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("rustdoc hidden line"), "{errors:?}");
 }
 
 #[test]
