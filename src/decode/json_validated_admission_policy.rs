@@ -7,17 +7,15 @@
 // =============================================================================
 //! Admission ordering for validated JSON decoding.
 
-/// Selects how validated decoding admits JSON tokens before checking what
-/// follows them.
+/// Chooses the admission order for validated JSON decoding.
 ///
-/// `Immediate` preserves the existing admission order. Both policies check
-/// the delimiter after boolean and null literals, but `Immediate` does so while
-/// parsing the literal and `TokenFirst` does so after admitting the complete
-/// literal. `TokenFirst` is an opt-in policy for validating a complete token
-/// before reporting a following delimiter error. For numbers, it validates
-/// the maximal numeric candidate before calling the number policy; `Immediate`
-/// may call the policy with a valid numeric prefix before reporting a trailing
-/// character.
+/// For boolean and null literals, `Immediate` checks the following delimiter
+/// while parsing the literal; `TokenFirst` admits the complete literal, then
+/// checks the delimiter at the later grammar position. For numbers, both
+/// policies defer following-delimiter checks. `TokenFirst` validates the
+/// maximal numeric candidate's syntax before invoking the number policy
+/// callback, while `Immediate` may invoke the callback with a valid number
+/// prefix first.
 ///
 /// # Examples
 ///
@@ -70,10 +68,12 @@ pub enum JsonValidatedAdmissionPolicy {
     /// may run on a valid prefix before a trailing character is rejected.
     #[default]
     Immediate,
-    /// Admits a complete token before validating its following delimiter.
-    /// Boolean and null literal delimiters are checked after the complete
-    /// literal is admitted. For numbers, the maximal numeric candidate is
-    /// validated before the number policy callback; an invalid candidate such
-    /// as `1-2` is rejected without calling the callback.
+    /// Admits a complete boolean or null literal, then checks its following
+    /// delimiter at the later grammar position. For numbers, following-
+    /// delimiter checks are deferred under both policies; this policy validates
+    /// the maximal numeric candidate's syntax before the number policy
+    /// callback, while `Immediate` may invoke the callback with a valid number
+    /// prefix first. An invalid candidate such as `1-2` is rejected without
+    /// calling the callback.
     TokenFirst,
 }
