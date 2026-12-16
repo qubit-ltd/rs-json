@@ -22,7 +22,7 @@ For the `0.14` version described by this checkout:
 ```toml
 [dependencies]
 qubit-json = "^0.14"
-qubit-budget = { version = "0.10", features = ["json"] }
+qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
 
@@ -31,7 +31,7 @@ Local checkout:
 ```toml
 [dependencies]
 qubit-json = { version = "^0.14", path = "../rs-json" }
-qubit-budget = { version = "0.10", features = ["json"] }
+qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
 

@@ -6,6 +6,24 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 //! Compiles every public Markdown Rust example as a doctest.
+//!
+//! The external consumer imports budget types from its direct dependency and
+//! exercises ordinary decoding and JCS encoding through public APIs.
+//!
+//! ```
+//! use qubit_budget::json::{JsonDecodeLimits, JsonResource};
+//! use qubit_json::decode::JsonDecoder;
+//! use qubit_json::encode::JcsEncoder;
+//! use serde_json::Value;
+//!
+//! let limits = JsonDecodeLimits::<JsonResource, usize>::new();
+//! let mut decoder = JsonDecoder::with_limits(limits);
+//! let value: Value = decoder.decode_str(r#"{"ok":true}"#)?;
+//! let mut encoder = JcsEncoder::unlimited();
+//! let canonical = encoder.to_vec(&value)?;
+//! assert_eq!(canonical, br#"{"ok":true}"#);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 #![doc = include_str!("../../../../README.md")]
 #![doc = include_str!("../../../../README.zh_CN.md")]

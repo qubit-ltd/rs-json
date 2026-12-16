@@ -16,6 +16,10 @@ use std::borrow::Cow;
 /// decoded repeatedly. Documents are detached from the decoder that prepared
 /// them; value charges belong to the decoder performing each decode.
 ///
+/// A consumer can therefore decode a prepared document with both input limits
+/// set to zero. A value limit still applies to each decode, and rejecting a
+/// value does not charge input usage to the consumer.
+///
 /// Borrowing follows Serde's JSON representation rules: strings without JSON
 /// escapes can borrow from this document, while strings containing escapes
 /// require an owned target because deserialization must materialize their
@@ -40,6 +44,52 @@ use std::borrow::Cow;
 /// assert_eq!(document.normalized_input_bytes(), document.as_str().len());
 /// let value = decoder.decode_precharged_document::<Value>(&document)?;
 /// assert_eq!(value["ok"], true);
+///
+/// let consumer_limits = JsonDecodeLimits::builder()
+///     .max_input_bytes(0_usize)
+///     .max_normalized_input_bytes(0_usize)
+///     .max_nodes(2_usize)
+///     .build();
+/// let mut consumer = NormalizingJsonDecoder::with_limits(
+///     NormalizingJsonDecodePolicy::lenient(),
+///     consumer_limits,
+/// );
+/// let consumed = consumer.decode_precharged_document::<Value>(&document)?;
+/// assert_eq!(consumed["ok"], true);
+/// assert_eq!(
+///     consumer.session().input_budget().expect("input budget").used(),
+///     0,
+/// );
+/// assert_eq!(
+///     consumer
+///         .session()
+///         .normalized_input_budget()
+///         .expect("normalized input budget")
+///         .used(),
+///     0,
+/// );
+///
+/// let value_limited = JsonDecodeLimits::builder()
+///     .max_input_bytes(0_usize)
+///     .max_normalized_input_bytes(0_usize)
+///     .max_nodes(1_usize)
+///     .build();
+/// let mut rejected_consumer = NormalizingJsonDecoder::with_limits(
+///     NormalizingJsonDecodePolicy::lenient(),
+///     value_limited,
+/// );
+/// let error = rejected_consumer
+///     .decode_precharged_document::<Value>(&document)
+///     .expect_err("the value budget must reject the object and its member");
+/// assert_eq!(error.kind(), qubit_json::decode::JsonDecodeErrorKind::Budget);
+/// assert_eq!(
+///     rejected_consumer
+///         .session()
+///         .input_budget()
+///         .expect("input budget")
+///         .used(),
+///     0,
+/// );
 /// # Ok::<(), qubit_json::decode::JsonDecodeError>(())
 /// ```
 #[derive(Debug, Clone)]

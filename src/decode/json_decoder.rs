@@ -423,6 +423,15 @@ where
 
     /// Decodes one byte input using an explicit integer/fallback number model.
     ///
+    /// This method uses the same complete-document contract as
+    /// [`Self::decode_input`]: the first zero-length read marks EOF, so the
+    /// input must provide a reliable document boundary and must be framed or
+    /// aggregated first if it can temporarily make no progress. With a finite
+    /// input-byte limit, reads may include one probe byte beyond the remaining
+    /// allowance. That byte distinguishes exact-limit EOF from excess input;
+    /// it is neither charged nor buffered, and `ByteInput` cannot put it back
+    /// in the source.
+    ///
     /// The number model controls whether an integer token outside `i64`/`u64`
     /// is admitted. With the fallback model, that token is admitted only when
     /// it converts to finite `f64`. Decimal and exponent forms use the
