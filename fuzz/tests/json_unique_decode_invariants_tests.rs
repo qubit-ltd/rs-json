@@ -12,8 +12,13 @@ use qubit_budget::json::JsonResource;
 use qubit_json::decode::JsonDecodeErrorKind;
 use qubit_json::decode::JsonDecoder;
 use qubit_json::decode::JsonMaterializationErrorReason;
+use qubit_json::decode::JsonNumberPolicy;
+use qubit_json::decode::JsonPathSegment;
+use qubit_json::decode::JsonValidatedAdmissionPolicy;
+use qubit_json::decode::JsonValidatedDecodeOptions;
 use qubit_json::value::DuplicateKeyRejectingJsonValue;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_protected_decode_invariants;
+use qubit_json_fuzz::json_unique_decode_invariants::reference_number_events_match;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_unique_decode_invariants;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_validated_admission_invariants;
 use serde::de::DeserializeSeed;
@@ -220,4 +225,26 @@ fn test_failed_seed_session_reuse() {
         Some(one_input),
         "rejected input must not reset or exceed cumulative input accounting",
     );
+}
+
+
+#[test]
+fn test_number_reference_checks_duplicate_first_position_for_both_strategies() {
+    let input = b"[1,1]";
+    for policy in [JsonValidatedAdmissionPolicy::Immediate, JsonValidatedAdmissionPolicy::TokenFirst] {
+        let options = JsonValidatedDecodeOptions::builder().admission_policy(policy).build();
+        let mut decoder = JsonDecoder::unlimited();
+        let mut events = Vec::new();
+        decoder.decode_unique_validated_utf8(input, &options, |path, token| {
+            events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
+            Ok::<_, std::convert::Infallible>(JsonNumberPolicy::Preserve)
+        }).expect("both acceptance strategies accept [1,1]");
+        assert_eq!(events.iter().map(|event| event.2).collect::<Vec<_>>(), [1, 3]);
+        assert!(reference_number_events_match(input, &events));
+    }
+    let duplicate_first = vec![
+        (vec![JsonPathSegment::Index(0)], "1".to_owned(), 1),
+        (vec![JsonPathSegment::Index(0)], "1".to_owned(), 1),
+    ];
+    assert!(!reference_number_events_match(input, &duplicate_first));
 }

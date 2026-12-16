@@ -10,7 +10,6 @@
 
 use std::convert::Infallible;
 use std::error::Error as StdError;
-use std::fmt;
 use std::fmt::Debug;
 
 use qubit_budget::json::JsonDecodeLimits;
@@ -30,20 +29,10 @@ use qubit_json::format::write_json_tokens;
 use qubit_json::value::DuplicateKeyRejectingJsonValue;
 use qubit_json::value::DuplicateKeyRejectingJsonValueSeed;
 use qubit_json::value::SafeJsonValue;
-use serde::Deserialize;
-use serde::Deserializer;
-use serde::de::Error as DeError;
-use serde::de::MapAccess;
-use serde::de::SeqAccess;
-use serde::de::Visitor;
-use serde_json::Number;
 use serde_json::Value;
 
-use crate::internal::deserialize_reference_value;
 use crate::json_number_contract::numbers_fit_contract;
 use crate::json_number_contract::parse_strict_reference_number;
-use crate::json_reference::parse_literal_value;
-use crate::json_reference::replace_raw_value_protocol_key;
 use crate::json_syntax_reference::validate_json_syntax;
 use crate::unique_decode_reference::parse_unique_literal_value;
 
@@ -282,147 +271,111 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
     }
 }
 
-/// Compares every validated number callback with a source-ordered Serde
-/// reference tree on the bounded shallow-input domain.
+/// Compares each callback with numbers scanned from the original known-valid JSON.
 fn assert_number_events_match_reference(input: &[u8], events: &[(Vec<JsonPathSegment>, String, usize)]) {
-    let (parser_input, replacement_key) = replace_raw_value_protocol_key(input);
-    let mut deserializer = serde_json::Deserializer::from_slice(parser_input.as_ref());
-    let reference =
-        ReferenceJsonValue::deserialize(&mut deserializer).expect("protected success must parse as reference JSON");
-    deserializer
-        .end()
-        .expect("protected success must have no trailing input");
-    let mut expected = Vec::new();
-    collect_reference_numbers(&reference, &replacement_key, &mut Vec::new(), &mut expected);
-    assert_eq!(
-        events.len(),
-        expected.len(),
-        "validated callbacks must report every source number exactly once",
-    );
-    for ((actual_path, raw, offset), (expected_path, expected_number)) in events.iter().zip(expected) {
-        assert_eq!(
-            actual_path, &expected_path,
-            "validated number callback path and order must match the independent reference",
-        );
-        let end = offset.saturating_add(raw.len());
-        assert_eq!(input.get(*offset..end), Some(raw.as_bytes()));
-        let actual_number = parse_strict_reference_number(raw)
-            .expect("number callback raw text must fit the strict reference number contract");
-        assert_eq!(
-            actual_number, expected_number,
-            "number callback at {actual_path:?} must match its reference value",
-        );
+    let expected = scan_reference_numbers(input);
+    compare_number_events(input, events, &expected).unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[derive(Debug)]
+struct ReferenceNumber {
+    path: Vec<JsonPathSegment>,
+    start: usize,
+    end: usize,
+    value: serde_json::Number,
+}
+
+pub fn reference_number_events_match(input: &[u8], events: &[(Vec<JsonPathSegment>, String, usize)]) -> bool {
+    compare_number_events(input, events, &scan_reference_numbers(input)).is_ok()
+}
+
+fn compare_number_events(
+    input: &[u8],
+    events: &[(Vec<JsonPathSegment>, String, usize)],
+    expected: &[ReferenceNumber],
+) -> Result<(), String> {
+    if events.len() != expected.len() {
+        return Err(format!("expected {} number callbacks, got {}", expected.len(), events.len()));
     }
-}
-
-/// Retains object entry order so number callback paths can be checked against
-/// the source-ordered Serde reference tree.
-enum ReferenceJsonValue {
-    Null,
-    Bool,
-    Number(Number),
-    String,
-    Array(Vec<Self>),
-    Object(Vec<(String, Self)>),
-}
-
-impl<'de> Deserialize<'de> for ReferenceJsonValue {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct ReferenceVisitor;
-
-        impl<'de> Visitor<'de> for ReferenceVisitor {
-            type Value = ReferenceJsonValue;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a JSON value for the independent number-path oracle")
-            }
-
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(ReferenceJsonValue::Null)
-            }
-
-            fn visit_none<E>(self) -> Result<Self::Value, E> {
-                Ok(ReferenceJsonValue::Null)
-            }
-
-            fn visit_bool<E>(self, _value: bool) -> Result<Self::Value, E> {
-                Ok(ReferenceJsonValue::Bool)
-            }
-
-            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
-                Ok(ReferenceJsonValue::Number(value.into()))
-            }
-
-            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
-                Ok(ReferenceJsonValue::Number(value.into()))
-            }
-
-            fn visit_f64<E: DeError>(self, value: f64) -> Result<Self::Value, E> {
-                Number::from_f64(value)
-                    .map(ReferenceJsonValue::Number)
-                    .ok_or_else(|| E::custom("non-finite reference number"))
-            }
-
-            fn visit_str<E>(self, _value: &str) -> Result<Self::Value, E> {
-                Ok(ReferenceJsonValue::String)
-            }
-
-            fn visit_string<E>(self, _value: String) -> Result<Self::Value, E> {
-                Ok(ReferenceJsonValue::String)
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
-                let mut values = Vec::new();
-                while let Some(value) = sequence.next_element()? {
-                    values.push(value);
-                }
-                Ok(ReferenceJsonValue::Array(values))
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut values = Vec::new();
-                while let Some(key) = map.next_key()? {
-                    values.push((key, map.next_value()?));
-                }
-                Ok(ReferenceJsonValue::Object(values))
-            }
+    for ((path, raw, offset), reference) in events.iter().zip(expected) {
+        if path != &reference.path {
+            return Err(format!("number callback path {path:?} != reference {:?}", reference.path));
         }
-
-        deserialize_reference_value(deserializer, ReferenceVisitor)
+        if *offset != reference.start || offset.saturating_add(raw.len()) != reference.end {
+            return Err(format!("number callback span {offset}..{} != reference {}..{}", offset.saturating_add(raw.len()), reference.start, reference.end));
+        }
+        if input.get(reference.start..reference.end) != Some(raw.as_bytes()) {
+            return Err(format!("number callback token {raw:?} does not match original source span"));
+        }
+        let actual = parse_strict_reference_number(raw)
+            .map_err(|_| format!("number callback token {raw:?} violates number contract"))?;
+        if actual != reference.value {
+            return Err(format!("number callback value {actual} != reference {}", reference.value));
+        }
     }
+    Ok(())
 }
 
-fn collect_reference_numbers(
-    value: &ReferenceJsonValue,
-    replacement_key: &str,
-    path: &mut Vec<JsonPathSegment>,
-    output: &mut Vec<(Vec<JsonPathSegment>, Number)>,
-) {
-    match value {
-        ReferenceJsonValue::Number(number) => output.push((path.clone(), number.clone())),
-        ReferenceJsonValue::Array(values) => {
-            for (index, value) in values.iter().enumerate() {
-                path.push(JsonPathSegment::Index(index));
-                collect_reference_numbers(value, replacement_key, path, output);
-                path.pop();
-            }
+/// Walks known-valid source bytes, skipping complete strings and retaining
+/// number token offsets and decoded object paths in source order.
+fn scan_reference_numbers(input: &[u8]) -> Vec<ReferenceNumber> {
+    let mut scanner = NumberScanner { input, offset: 0, numbers: Vec::new() };
+    scanner.skip_whitespace();
+    scanner.value(&mut Vec::new());
+    scanner.skip_whitespace();
+    assert_eq!(scanner.offset, input.len(), "reference scanner must consume known-valid JSON");
+    scanner.numbers
+}
+
+struct NumberScanner<'a> { input: &'a [u8], offset: usize, numbers: Vec<ReferenceNumber> }
+impl NumberScanner<'_> {
+    fn skip_whitespace(&mut self) {
+        while self.input.get(self.offset).is_some_and(u8::is_ascii_whitespace) { self.offset += 1; }
+    }
+    fn string(&mut self) -> String {
+        let start = self.offset;
+        self.offset += 1;
+        let mut escaped = false;
+        while let Some(&byte) = self.input.get(self.offset) {
+            self.offset += 1;
+            if escaped { escaped = false; }
+            else if byte == b'\\' { escaped = true; }
+            else if byte == b'"' { break; }
         }
-        ReferenceJsonValue::Object(values) => {
-            for (key, value) in values {
-                let restored_key = if key == replacement_key {
-                    "$serde_json::private::RawValue".to_owned()
-                } else {
-                    key.clone()
-                };
-                path.push(JsonPathSegment::Key(restored_key));
-                collect_reference_numbers(value, replacement_key, path, output);
-                path.pop();
+        serde_json::from_slice(&self.input[start..self.offset]).expect("known-valid string token")
+    }
+    fn value(&mut self, path: &mut Vec<JsonPathSegment>) {
+        self.skip_whitespace();
+        match self.input[self.offset] {
+            b'"' => { self.string(); }
+            b'[' => {
+                self.offset += 1; self.skip_whitespace(); let mut index = 0;
+                while self.input[self.offset] != b']' {
+                    path.push(JsonPathSegment::Index(index)); self.value(path); path.pop();
+                    index += 1; self.skip_whitespace();
+                    if self.input[self.offset] == b',' { self.offset += 1; self.skip_whitespace(); }
+                }
+                self.offset += 1;
             }
+            b'{' => {
+                self.offset += 1; self.skip_whitespace();
+                while self.input[self.offset] != b'}' {
+                    let key = self.string(); self.skip_whitespace(); self.offset += 1;
+                    path.push(JsonPathSegment::Key(key)); self.value(path); path.pop(); self.skip_whitespace();
+                    if self.input[self.offset] == b',' { self.offset += 1; self.skip_whitespace(); }
+                }
+                self.offset += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = self.offset;
+                while self.input.get(self.offset).is_some_and(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')) { self.offset += 1; }
+                let end = self.offset;
+                let raw = std::str::from_utf8(&self.input[start..end]).expect("known-valid number is UTF-8");
+                let value = parse_strict_reference_number(raw).expect("known-valid reference number");
+                self.numbers.push(ReferenceNumber { path: path.clone(), start, end, value });
+            }
+            _ => { while self.input.get(self.offset).is_some_and(u8::is_ascii_alphabetic) { self.offset += 1; } }
         }
-        ReferenceJsonValue::Null | ReferenceJsonValue::Bool | ReferenceJsonValue::String => {}
     }
 }
 
@@ -524,7 +477,7 @@ pub fn assert_token_format_invariants(input: &[u8]) {
         .expect("fixed formatting options are valid");
     const MAX_OUTPUT: usize = 131_072;
     let result = format_json_tokens(input, &options, Some(MAX_OUTPUT));
-    if is_within_reference_domain(input) && parse_literal_value(input).is_ok() {
+    if is_within_reference_domain(input) && validate_json_syntax(input).is_ok() {
         assert!(
             result.is_ok(),
             "reference-accepted shallow JSON must format successfully",
@@ -536,10 +489,8 @@ pub fn assert_token_format_invariants(input: &[u8]) {
         assert!(writer.is_empty(), "planning failures must not write a prefix");
         return;
     };
-    if is_within_reference_domain(input) {
-        validate_json_syntax(input).expect("formatter accepted malformed source JSON");
-        validate_json_syntax(&output).expect("formatter produced malformed JSON");
-    }
+    validate_json_syntax(input).expect("formatter accepted malformed source JSON");
+    validate_json_syntax(&output).expect("formatter produced malformed JSON");
     let mut writer = Vec::new();
     write_json_tokens(&mut writer, input, &options, Some(MAX_OUTPUT))
         .expect("the same valid plan must write successfully");
