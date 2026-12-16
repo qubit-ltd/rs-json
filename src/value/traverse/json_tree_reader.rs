@@ -170,27 +170,28 @@ where
         Ok(())
     }
 
-    /// Accounts every node and payload without invoking a domain visitor.
+    /// Checks applicable value limits without invoking a domain visitor.
     ///
-    /// When any value limit is enabled, every node is checked against the
-    /// applicable point limits and configured cumulative quotas, and its
-    /// measured use is staged in the borrowed transaction. Cumulative usage
-    /// is produced only for dimensions with a configured cumulative quota;
-    /// for example, a transaction configured only with `max_depth` keeps
-    /// `used_nodes() == None`. The caller decides whether to commit the
-    /// transaction after any surrounding work succeeds. With unlimited
-    /// limits, this method returns `Ok(())` without traversing or measuring
-    /// the tree, so success does not mean the complete tree was accounted.
+    /// When any value limit is enabled, this checks applicable point limits
+    /// and configured cumulative quotas, staging measured use in the borrowed
+    /// transaction. Cumulative usage is produced only for dimensions with a
+    /// configured cumulative quota; for example, a transaction configured
+    /// only with `max_depth` keeps `used_nodes() == None`. The caller decides
+    /// whether to commit the transaction after any surrounding work succeeds.
+    /// With no value limits configured, this returns `Ok(())` without
+    /// traversing or measuring the tree, so success does not mean it was
+    /// accounted.
     ///
     /// # Parameters
     ///
-    /// * `value` - Root JSON value to account when the transaction has finite
-    ///   limits.
+    /// * `value` - Root JSON value to check when the transaction has any
+    ///   configured value limit.
     ///
     /// # Returns
     ///
-    /// `Ok(())` after every node and payload has been staged when limits are
-    /// finite, or immediately without traversal when limits are unlimited.
+    /// `Ok(())` after applicable checks and configured cumulative usage have
+    /// been staged when value limits are configured, or immediately without
+    /// traversal when none are configured. The caller commits the transaction.
     ///
     /// # Errors
     ///
