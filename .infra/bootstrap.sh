@@ -246,7 +246,13 @@ coverage_child_lock=
 coverage_acquiring=false
 coverage_pending_signal=
 coverage_pending_status=0
-coverage_run_dir=
+coverage_cargo_dir=
+coverage_cleanup_cargo_dir() {
+    if [[ -n "$coverage_cargo_dir" && -d "$coverage_cargo_dir" ]]; then
+        rm -rf -- "$coverage_cargo_dir"
+    fi
+    coverage_cargo_dir=
+}
 if [[ "$entrypoint" == ".infra/bin/coverage.sh" ]]; then
     coverage_lock_requested=true
 elif [[ "$entrypoint" == ".infra/bin/ci-check.sh" ]]; then
@@ -308,6 +314,7 @@ coverage_transaction_finish() {
         if [[ "$rollback_failed" == true && "$task_status" == 0 ]]; then
             task_status=1
         fi
+        coverage_cleanup_cargo_dir
         exit "$task_status"
     fi
     if [[ "$coverage_child_owned" == true && "$coverage_child_published" != true ]]; then
@@ -324,16 +331,19 @@ coverage_transaction_finish() {
             fi
         fi
         if [[ "$rollback_failed" == true && "$task_status" == 0 ]]; then task_status=1; fi
+        coverage_cleanup_cargo_dir
         exit "$task_status"
     fi
     if [[ "$coverage_lock_owned" == true ]]; then
         if [[ -z "$coverage_transaction_dir" || ! -d "$coverage_transaction_dir" ]] ||
             ! mkdir "$coverage_transaction_dir/child-run.lock" 2>/dev/null; then
             echo "error: unable to close nested coverage admission; preserving coverage lock at $coverage_lock, child slot at ${coverage_transaction_dir:-$coverage_lock}/child-run.lock, and report backup at ${coverage_backup:-<none>}" >&2
+            coverage_cleanup_cargo_dir
             exit 1
         fi
         printf '%s\n' "$$" > "$coverage_transaction_dir/child-run.lock/pid" || {
             echo "error: unable to record coverage admission lock owner; preserving coverage lock at $coverage_lock and child slot at $coverage_transaction_dir/child-run.lock" >&2
+            coverage_cleanup_cargo_dir
             exit 1
         }
     fi
@@ -390,12 +400,7 @@ coverage_transaction_finish() {
             task_status=1
         fi
     fi
-    if [[ -n "$coverage_run_dir" && -d "$coverage_run_dir" ]]; then
-        rm -rf -- "$coverage_run_dir" || {
-            echo "error: unable to remove this coverage run directory; path: $coverage_run_dir" >&2
-            if (( task_status == 0 )); then task_status=1; fi
-        }
-    fi
+    coverage_cleanup_cargo_dir
     exit "$task_status"
 }
 
@@ -408,6 +413,7 @@ coverage_transaction_signal() {
         fi
         return 0
     fi
+    coverage_cleanup_cargo_dir
     if [[ "$coverage_child_owned" == true && "$coverage_child_published" != true ]]; then
         echo "error: bootstrap received $signal_name before publishing nested coverage lock; rolling back owned child slot at $coverage_child_lock." >&2
         exit "$exit_status"
@@ -653,51 +659,12 @@ case "$entrypoint" in
         run_latest rs-infra-ci --project "$project_root" "$@" check
         ;;
     .infra/bin/coverage.sh)
-        coverage_target_parent=
-        if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
-            scheduler_target_parent=$(dirname -- "$CARGO_TARGET_DIR")
-            scheduler_target_parent=$(mkdir -p -- "$scheduler_target_parent" && cd -- "$scheduler_target_parent" && pwd -P)
-            project_root_real=$(cd -- "$project_root" && pwd -P)
-            case "$scheduler_target_parent/" in
-                "$project_root_real/"*) ;;
-                *) coverage_target_parent=$scheduler_target_parent ;;
-            esac
-        fi
-        if [[ -n "$coverage_target_parent" && -w "$coverage_target_parent" ]]; then
-            coverage_allocate_directory "$coverage_target_parent/rs-json-coverage.XXXXXX" coverage_run_dir || {
-                echo "error: unable to create isolated coverage run directory under scheduler target parent: $coverage_target_parent" >&2
-                exit 1
-            }
-        else
-            project_root_real=$(cd -- "$project_root" && pwd -P)
-            coverage_temp_parent=
-            if [[ -d "${TMPDIR:-/tmp}" ]]; then
-                coverage_temp_candidate=$(cd -- "${TMPDIR:-/tmp}" && pwd -P) || coverage_temp_candidate=
-                case "$coverage_temp_candidate/" in
-                    "$project_root_real/"*) ;;
-                    *) coverage_temp_parent=$coverage_temp_candidate ;;
-                esac
-            fi
-            if [[ -z "$coverage_temp_parent" ]]; then
-                coverage_temp_parent=$(cd -- /tmp && pwd -P) || {
-                    echo "error: unable to resolve the system temporary directory /tmp" >&2
-                    exit 1
-                }
-            fi
-            case "$coverage_temp_parent/" in
-                "$project_root_real/"*)
-                    echo "error: the system temporary directory is inside the repository: $coverage_temp_parent" >&2
-                    exit 1
-                    ;;
-            esac
-            coverage_allocate_directory "$coverage_temp_parent/rs-json-coverage.XXXXXX" coverage_run_dir || {
-                echo "error: unable to create isolated coverage run directory under system temporary directory: $coverage_temp_parent" >&2
-                exit 1
-            }
-        fi
-        printf '%s\n' 'Signature: 8a477f597d28d172789f06886806bc55' '# This file is a cache directory tag created by the rs-json coverage run.' > "$coverage_run_dir/CACHEDIR.TAG"
-        export CARGO_LLVM_COV_TARGET_DIR="$coverage_run_dir"
-        export CARGO_LLVM_COV_BUILD_DIR="$coverage_run_dir"
+        coverage_cargo_dir=$(mktemp -d "/tmp/rs-infra-coverage.XXXXXX") || {
+            echo "error: unable to create temporary coverage build directory" >&2
+            exit 1
+        }
+        export CARGO_LLVM_COV_TARGET_DIR="$coverage_cargo_dir"
+        export CARGO_LLVM_COV_BUILD_DIR="$coverage_cargo_dir"
         prepare_dependencies
         run_latest rs-infra-coverage --project "$project_root" collect "$@"
         "$shared_root/.infra/lib/coverage-report.sh"

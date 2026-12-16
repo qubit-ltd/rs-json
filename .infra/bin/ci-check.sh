@@ -45,10 +45,4 @@ fi
 # The wrapper marker authorizes only this re-entry; do not pass it to children.
 unset _RS_INFRA_CI_CHECK_LOCK_WRAPPED
 
-# Full local CI runs include the repository's locked root and fuzz matrix.
-# Focused selections and hosted CI keep their configured task behavior.
-if [[ "${RUNNER_ENVIRONMENT:-}" != "github-hosted" && $# -eq 0 ]]; then
-    python3 "$project_root/.infra/ci/check-json-feature-matrix.py"
-fi
-
 exec "$project_root/.infra/bootstrap.sh" .infra/bin/ci-check.sh "$@"
