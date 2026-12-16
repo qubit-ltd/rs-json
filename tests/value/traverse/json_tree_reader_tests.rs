@@ -276,9 +276,7 @@ fn test_depth_only_account_admits_boundary_and_rejects_child() {
         .account(&json!([]))
         .expect("root at the depth boundary succeeds");
     assert_eq!(boundary_transaction.used_nodes(), None);
-    boundary_transaction
-        .commit()
-        .expect("the boundary transaction commits");
+    boundary_transaction.commit().expect("the boundary transaction commits");
 
     let mut child_budget = JsonValueLimits::<JsonResource, usize>::builder()
         .max_depth(1)
