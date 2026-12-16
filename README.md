@@ -129,6 +129,13 @@ unwrap one outer JSON Markdown fence, and escape raw ASCII control characters
 inside strings. It is controlled normalization, not another JSON dialect:
 comments, trailing commas, unquoted keys, and missing syntax remain errors.
 
+For repeated or borrowed decoding, `prepare_str` / `prepare_utf8` is the
+normalization boundary: the preparer owns fence, BOM, whitespace, and control
+character handling and charges raw plus normalized input. A consumer reads the
+prepared text as-is, applies its own value limits and diagnostics, and does not
+normalize or charge input again. This lets a preparer accept a fenced document
+while a consumer uses `MarkdownFencePolicy::Disabled` and zero input limits.
+
 ## Canonical bytes for a signed payload
 
 When an application needs stable bytes for a hash or signature, enable `jcs`
@@ -396,7 +403,10 @@ renderer collection capacity, not an exact heap ceiling.
 `--all-features` covers this root crate's declared features. The feature matrix
 runs the root crate tests with eight combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order`, using the
-`serde_json` version already recorded in the current `Cargo.lock`. Each matrix
+`serde_json` version already recorded in the current `Cargo.lock`. The locked
+matrix covers eight root-crate feature combinations and four first-party fuzz
+feature groups, all sharing that `serde_json` version. The remote job remains
+named `Feature matrix (serde-json-default)` and runs all 12 groups. Each matrix
 command uses `--locked`, so it does not switch dependency versions. The manifest
 uses the `^1.0` requirement, and project maintenance updates dependencies to
 the latest available versions. The crate consumes map entries through the

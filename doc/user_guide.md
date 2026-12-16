@@ -81,12 +81,14 @@ The external-consumer fixture verifies the same examples without declaring a
 consumer-local feature:
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`.
 The serde_json feature matrix also tests this root crate, not a downstream
-fixture: it runs eight combinations of `jcs`, `serde_json/arbitrary_precision`,
-and `serde_json/preserve_order` against the version recorded in the current
-`Cargo.lock`. Each matrix Cargo command uses `--locked`, so it does not switch
-dependency versions or write the lockfile. The manifest uses the `^1.0`
-requirement, and project maintenance updates dependencies to the latest
-available versions.
+fixture: it runs eight root-crate combinations of `jcs`,
+`serde_json/arbitrary_precision`, and `serde_json/preserve_order`, plus four
+first-party fuzz feature groups. All 12 groups share the `serde_json` version
+recorded in the current `Cargo.lock`; the remote job is named
+`Feature matrix (serde-json-default)`. Each matrix Cargo command uses `--locked`,
+so it does not switch dependency versions or write the lockfile. The manifest
+uses the `^1.0` requirement, and project maintenance updates dependencies to the
+latest available versions.
 
 ```rust
 use qubit_budget::json::JsonDecodeLimits;
@@ -889,7 +891,7 @@ fn main() -> Result<(), JsonDecodeError> {
         NormalizingJsonDecodePolicy::lenient(),
         JsonDecodeLimits::new(),
     );
-    let document = preparer.prepare_str(r#"{"ok":true}"#)?;
+    let document = preparer.prepare_str("```json\n{\"ok\":true}\n```")?;
 
     let consumer_limits = JsonDecodeLimits::builder()
         .max_input_bytes(0_usize)
@@ -897,7 +899,9 @@ fn main() -> Result<(), JsonDecodeError> {
         .max_nodes(2_usize)
         .build();
     let mut consumer = NormalizingJsonDecoder::with_limits(
-        NormalizingJsonDecodePolicy::lenient(),
+        NormalizingJsonDecodePolicy::builder()
+            .markdown_fence_policy(qubit_json::decode::MarkdownFencePolicy::Disabled)
+            .build(),
         consumer_limits,
     );
     let value: Value = consumer.decode_precharged_document(&document)?;
@@ -918,7 +922,9 @@ fn main() -> Result<(), JsonDecodeError> {
         .max_nodes(1_usize)
         .build();
     let mut rejected_consumer = NormalizingJsonDecoder::with_limits(
-        NormalizingJsonDecodePolicy::lenient(),
+        NormalizingJsonDecodePolicy::builder()
+            .markdown_fence_policy(qubit_json::decode::MarkdownFencePolicy::Disabled)
+            .build(),
         value_limited,
     );
     let error = rejected_consumer
@@ -940,6 +946,14 @@ fn main() -> Result<(), JsonDecodeError> {
     Ok(())
 }
 ```
+
+The preparer handles the original fence and charges the raw and normalized
+text once. The consumer reads the resulting JSON text directly: it does not
+apply its own normalization policy or repeat preparer diagnostics. Its policy
+still controls diagnostics generated while parsing this decode attempt, and
+its value limits are enforced independently. Both successful decoding and a
+value-budget rejection above leave the consumer's raw and normalized input
+usage at zero.
 
 ### Integrate a caller-owned Serde deserializer
 

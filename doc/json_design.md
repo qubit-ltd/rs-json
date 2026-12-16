@@ -203,9 +203,12 @@ temporary normalized buffer cannot escape the call. For borrowed decoding,
 Serde seeds, or repeated materialization, call `prepare_str` or
 `prepare_utf8` and then decode the resulting `NormalizedJsonDocument`.
 Preparation commits raw and normalized input charges once; each document
-decode stages and commits its own value charge. The document is not tied to
-the decoder that created it. If normalization needs no allocation, its text
-may borrow the original input; escaped strings still require owned targets.
+decode stages and commits its own value charge. A consumer reads the prepared
+text as-is: it does not rerun normalization or preparer diagnostics. It applies
+its own value admission and diagnostics for that decode attempt. The document
+is not tied to the decoder that created it. If normalization needs no
+allocation, its text may borrow the original input; escaped strings still
+require owned targets.
 
 Both decoders consume complete `&str` or `&[u8]` inputs. Their input-byte
 limits do not retroactively cap memory already allocated by an outer transport
@@ -339,14 +342,16 @@ methods return `SafeJsonValue` directly for protected deep-tree ownership.
 The legacy `decode_str`, `decode_utf8`, and `decode_input` methods remain
 available for compatibility and return bare `serde_json::Value`. Pass
 `owner.as_value()` to `JcsEncoder::to_vec` to canonicalize the protected tree.
-The root-crate feature matrix runs all eight combinations of `jcs`,
+The locked feature matrix runs all eight root-crate combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order` against the
-serde_json version recorded in the current `Cargo.lock`. Every matrix Cargo
-command uses `--locked`, so the matrix does not switch dependency versions or
-write the lockfile. The manifest uses the `^1.0` requirement, and project
-maintenance updates dependencies to the latest available versions. The crate
-consumes map entries through the stable iterator interface. Matrix commands
-target the root crate's own unit and integration tests.
+serde_json version recorded in the current `Cargo.lock`, plus four first-party
+fuzz feature groups sharing that version. The remote job remains named
+`Feature matrix (serde-json-default)` and covers all 12 groups. Every matrix
+Cargo command uses `--locked`, so the matrix does not switch dependency
+versions or write the lockfile. The manifest uses the `^1.0` requirement, and
+project maintenance updates dependencies to the latest available versions.
+The crate consumes map entries through the stable iterator interface. Root
+matrix commands target the crate's own unit and integration tests.
 
 The private Number protocol is recognized only by its exact Serde struct name and payload shape. A real object whose key is `$serde_json::private::Number` remains an object. The separate `RawValue` protocol is also recognized and strictly validated. Finite float lexeme lengths use the public
 `serde_json::ser::CompactFormatter` interface, without a direct dependency on

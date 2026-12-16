@@ -111,6 +111,8 @@ owner 负责保护解码树的析构，但不能代替应用在 HTTP body 聚合
 的 ASCII 控制字符。这只是受控规范化，不是另一种 JSON 方言；注释、尾随逗号、未加引号的键
 和缺失的 JSON 语法仍会被拒绝。
 
+如果需要重复解码或让结果借用文本，`prepare_str` / `prepare_utf8` 就是规范化边界：准备阶段负责处理围栏、BOM、空白和字符串控制字符，并计入原始及规范化输入。消费者直接读取已准备的文本，应用自己的值限制和诊断策略，不会再次规范化或重复计费输入。因此，准备器可以接受带围栏的 JSON，而消费者使用 `MarkdownFencePolicy::Disabled` 和零输入上限。
+
 ## 为签名生成规范化字节
 
 如果应用需要为哈希或签名生成稳定字节，应开启 `jcs`，并把已经构造好的
@@ -323,7 +325,8 @@ JCS 编码中，`Budget` 表示值或输出限制拒绝了操作；`WorkingMemor
 
 `--all-features` 覆盖根 crate 自身声明的 feature。功能矩阵会针对当前 `Cargo.lock` 中
 锁定的 `serde_json` 版本，以根 crate 测试运行 `jcs`、`serde_json/arbitrary_precision`、
-`serde_json/preserve_order` 的八种组合。矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本。
+`serde_json/preserve_order` 的八种组合；另外还有四组第一方 fuzz feature 组合，双方共享这一锁定版本。
+远程任务仍命名为 `Feature matrix (serde-json-default)`，覆盖全部 12 组。矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本。
 manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本。crate 通过稳定的迭代器接口消费 map 成员。
 
 ```bash

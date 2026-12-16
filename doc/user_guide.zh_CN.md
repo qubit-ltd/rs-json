@@ -61,9 +61,10 @@ JCS 示例使用 `rust,ignore` 围栏，因为它们依赖可选 feature；由�
 `cargo test --locked --doc --features jcs -- --include-ignored`。外部消费者 fixture
 也会验证同一批示例，且无需消费者自行声明同名 feature：
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`。
-serde_json feature 矩阵同样测试根 crate，而非下游 fixture：它读取当前 `Cargo.lock` 中锁定的版本，运行 `jcs`、
-`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种组合。矩阵中的 Cargo 命令都使用
-`--locked`，不会切换依赖版本或改写锁文件。manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本。
+serde_json feature 矩阵同样测试根 crate，而非下游 fixture：它运行 `jcs`、
+`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种根 crate 组合，以及四组第一方 fuzz feature 组合。
+12 组共享当前 `Cargo.lock` 锁定的 `serde_json` 版本；远程任务名称为 `Feature matrix (serde-json-default)`。
+矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本或改写锁文件。manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本。
 
 ```rust
 use qubit_budget::json::JsonDecodeLimits;
@@ -716,7 +717,7 @@ fn main() -> Result<(), JsonDecodeError> {
         NormalizingJsonDecodePolicy::lenient(),
         JsonDecodeLimits::new(),
     );
-    let document = preparer.prepare_str(r#"{"ok":true}"#)?;
+    let document = preparer.prepare_str("```json\n{\"ok\":true}\n```")?;
 
     let consumer_limits = JsonDecodeLimits::builder()
         .max_input_bytes(0_usize)
@@ -724,7 +725,9 @@ fn main() -> Result<(), JsonDecodeError> {
         .max_nodes(2_usize)
         .build();
     let mut consumer = NormalizingJsonDecoder::with_limits(
-        NormalizingJsonDecodePolicy::lenient(),
+        NormalizingJsonDecodePolicy::builder()
+            .markdown_fence_policy(qubit_json::decode::MarkdownFencePolicy::Disabled)
+            .build(),
         consumer_limits,
     );
     let value: Value = consumer.decode_precharged_document(&document)?;
@@ -745,7 +748,9 @@ fn main() -> Result<(), JsonDecodeError> {
         .max_nodes(1_usize)
         .build();
     let mut rejected_consumer = NormalizingJsonDecoder::with_limits(
-        NormalizingJsonDecodePolicy::lenient(),
+        NormalizingJsonDecodePolicy::builder()
+            .markdown_fence_policy(qubit_json::decode::MarkdownFencePolicy::Disabled)
+            .build(),
         value_limited,
     );
     let error = rejected_consumer
@@ -767,6 +772,8 @@ fn main() -> Result<(), JsonDecodeError> {
     Ok(())
 }
 ```
+
+准备器负责处理原始围栏，并且只对原文和规范化文本各计费一次。消费者直接读取准备好的 JSON 文本，不会再应用自己的规范化策略，也不会重放准备阶段的诊断；解析本次内容时产生的诊断仍由消费者自己的策略控制，值限制也独立生效。上例中的成功解码和值预算拒绝都不会增加消费者的原始或规范化输入用量。
 
 ### 接入调用方持有的 Serde 反序列化器
 

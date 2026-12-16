@@ -29,6 +29,10 @@ use super::internal::TypedSeed;
 /// Owned convenience methods prepare and decode in one call. Callers needing
 /// borrowed results, custom seeds, or repeated materialization first create a
 /// [`NormalizedJsonDocument`] and then use a document decoding method.
+/// Preparation applies fence, BOM, whitespace, and control-character
+/// normalization, and charges raw and normalized input. A document consumer
+/// reads that prepared text without normalizing or charging input again; it
+/// applies its own value limits and decode diagnostics.
 ///
 /// # Type Parameters
 ///
@@ -172,8 +176,11 @@ where
 
     /// Normalizes one string and immediately charges its input budgets.
     ///
-    /// The returned document may borrow `input`. Later document decoding does
-    /// not charge its input again and commits only decoded-value usage.
+    /// Preparation normalizes the input and charges its raw and normalized
+    /// byte lengths immediately. The returned document may borrow `input`.
+    /// Later document decoding reads the prepared text without normalizing it
+    /// again or charging input; each consumer applies its own diagnostics and
+    /// commits only decoded-value usage.
     ///
     /// # Parameters
     ///

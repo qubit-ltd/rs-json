@@ -18,7 +18,9 @@ use std::borrow::Cow;
 ///
 /// A consumer can therefore decode a prepared document with both input limits
 /// set to zero. A value limit still applies to each decode, and rejecting a
-/// value does not charge input usage to the consumer.
+/// value does not charge input usage to the consumer. The consumer reads the
+/// prepared text as-is: its normalization policy does not run again, and its
+/// diagnostics describe this decode attempt rather than the original input.
 ///
 /// Borrowing follows Serde's JSON representation rules: strings without JSON
 /// escapes can borrow from this document, while strings containing escapes
@@ -29,13 +31,14 @@ use std::borrow::Cow;
 ///
 /// ```
 /// use qubit_budget::json::JsonDecodeLimits;
+/// use qubit_json::decode::MarkdownFencePolicy;
 /// use qubit_json::decode::NormalizingJsonDecodePolicy;
 /// use qubit_json::decode::NormalizingJsonDecoder;
 /// use serde_json::Value;
 ///
-/// let input = "  {\"ok\":true}  ";
+/// let input = "```json\n{\"ok\":true}\n```";
 /// let mut decoder = NormalizingJsonDecoder::with_limits(
-///     NormalizingJsonDecodePolicy::builder().build(),
+///     NormalizingJsonDecodePolicy::lenient(),
 ///     JsonDecodeLimits::new(),
 /// );
 /// let document = decoder.prepare_str(input)?;
@@ -51,7 +54,9 @@ use std::borrow::Cow;
 ///     .max_nodes(2_usize)
 ///     .build();
 /// let mut consumer = NormalizingJsonDecoder::with_limits(
-///     NormalizingJsonDecodePolicy::lenient(),
+///     NormalizingJsonDecodePolicy::builder()
+///         .markdown_fence_policy(MarkdownFencePolicy::Disabled)
+///         .build(),
 ///     consumer_limits,
 /// );
 /// let consumed = consumer.decode_precharged_document::<Value>(&document)?;
@@ -75,7 +80,9 @@ use std::borrow::Cow;
 ///     .max_nodes(1_usize)
 ///     .build();
 /// let mut rejected_consumer = NormalizingJsonDecoder::with_limits(
-///     NormalizingJsonDecodePolicy::lenient(),
+///     NormalizingJsonDecodePolicy::builder()
+///         .markdown_fence_policy(MarkdownFencePolicy::Disabled)
+///         .build(),
 ///     value_limited,
 /// );
 /// let error = rejected_consumer

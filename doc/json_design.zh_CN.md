@@ -109,8 +109,9 @@ fn main() {
 一次性 `decode_str`/`decode_utf8` 为避免让临时规范化缓冲区逃逸，只接受
 `DeserializeOwned`。需要借用反序列化、Serde seed 或重复物化时，调用方先通过
 `prepare_str`/`prepare_utf8` 得到 `NormalizedJsonDocument<'input>`，再调用 document decode。
-prepare 立即且只提交一次 raw/normalized 输入消耗；每次 document decode 独立暂存并在成功时
-提交 value 消耗。document 不绑定创建它的 decoder。若规范化无需分配，其文本可借用原输入；
+准备阶段负责处理 fence、BOM、空白和字符串内的控制字符，并立即且只提交一次 raw/normalized 输入消耗。
+每次 document decode 都直接读取准备好的文本，不会重新规范化或重放准备阶段诊断；消费者应用自己的值准入和本次解码诊断，
+独立暂存并在成功时提交 value 消耗。document 不绑定创建它的 decoder。若规范化无需分配，其文本可借用原输入；
 包含 JSON 转义的字符串仍需 owned 目标，因为 Serde 必须物化解转义结果。
 
 两个 decoder 都接收完整的 `&str` 或 `&[u8]`。输入字节限制不能追溯约束外层 transport
@@ -213,8 +214,8 @@ binary64 模型，将所有数字（包括整数范围内的值）转为 `f64`�
 JCS Value 构造复用共享 builder，没有独立固定容器上限；包含根值的配置项 `max_depth` 控制准入，深度超限作为
 `Decode` 中的预算错误返回。历史 `JcsDecodeError::MaterializationDepthLimit { limit, line, column }` 变体因源码兼容而保留，
 当前 builder 不会产生该变体。`decode_input` 沿用读取到首次零长度读取并缓冲完整文档的流程，有限输入上限允许一个不计费的探测字节。
-预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。根 crate 的 feature 矩阵以当前 `Cargo.lock` 记录的 serde_json 版本运行
-`jcs`、`arbitrary_precision` 和 `preserve_order` 的八种组合，测试对象是当前 crate 自身。
+预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。锁定的 feature 矩阵以当前 `Cargo.lock` 记录的 serde_json 版本运行
+根 crate 的 `jcs`、`arbitrary_precision` 和 `preserve_order` 八种组合，以及四组共享该版本的第一方 fuzz feature 组合。远程任务仍名为 `Feature matrix (serde-json-default)`，覆盖全部 12 组。
 矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本或改写锁文件。manifest 采用 `^1.0` 版本要求，
 项目维护时会将依赖更新到可用的最新版本。crate 通过稳定的迭代器接口消费 map 成员。
 
