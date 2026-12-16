@@ -756,6 +756,14 @@ fn main() -> Result<(), JsonDecodeError> {
         rejected_consumer.session().input_budget().expect("输入预算").used(),
         0,
     );
+    assert_eq!(
+        rejected_consumer
+            .session()
+            .normalized_input_budget()
+            .expect("规范化输入预算")
+            .used(),
+        0,
+    );
     Ok(())
 }
 ```
