@@ -100,7 +100,17 @@ where
         &mut self.budget
     }
 
-    /// Charges every node and payload represented by `value`.
+    /// Charges every node and payload represented by `value` under the
+    /// configured value limits.
+    ///
+    /// When any value limit is enabled, the walk checks applicable point
+    /// limits and configured cumulative quotas. Cumulative usage is produced
+    /// only for dimensions with a configured cumulative quota; for example,
+    /// with only `max_depth` configured, `used_nodes()` remains `None`. A
+    /// successful walk commits its transaction to this tracker. With no
+    /// limits, the underlying reader returns success immediately without
+    /// traversing or measuring the tree, and the empty transaction is
+    /// committed.
     ///
     /// # Parameters
     ///

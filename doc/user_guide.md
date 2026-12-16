@@ -1304,15 +1304,19 @@ receive `JsonTreeContext { depth, location }`: the root has depth one and
 locations in their immediate parent, not a complete path. For a protected
 decoded document, replace `&value` with `owner.as_value()`.
 
-For an existing value, `JsonTreeReader::account` with finite limits traverses
-the complete tree and stages its node and payload charges in the caller's
-transaction without invoking a visitor. The caller decides whether to commit
-that transaction. With unlimited limits, `account` returns `Ok(())` directly
-without traversing or measuring the tree, so success does not mean it was
-accounted. `process` keeps its visitor semantics independently of accounting:
-with finite limits, resource admission happens before the corresponding visitor
+For an existing value, `JsonTreeReader::account` traverses the complete tree
+when any value limit is enabled. It checks applicable point limits and
+configured cumulative quotas, stages measured use in the caller's transaction,
+and invokes no visitor. Cumulative usage is produced only for dimensions with
+a configured cumulative quota. For example, with only `max_depth` configured,
+`budget.used_nodes()` remains `None` after accounting. The caller decides
+whether to commit the transaction. With unlimited limits, `account` returns
+`Ok(())` directly without traversing or measuring the tree, so success does
+not mean it was accounted. `process` keeps its visitor semantics independently
+of accounting: when any value limit is enabled, it performs applicable point
+limit and configured cumulative quota checks before the corresponding visitor
 callback; with unlimited limits, it still calls visitors in the same order but
-skips budget measurement. `JsonTreeMutator`
+skips admission and measurement. `JsonTreeMutator`
 first admits the original tree, then runs in-place visitor callbacks, and
 finally admits the mutated tree:
 
