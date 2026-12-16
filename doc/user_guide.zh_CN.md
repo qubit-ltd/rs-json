@@ -1,6 +1,6 @@
 # Qubit JSON 用户手册
 
-本手册面向使用 `qubit-json` 0.14、Rust 1.94+ 的服务、配置读取器和数据管道。它说明如何在
+本手册面向使用 `qubit-json` 0.14、Rust 1.100.1 的服务、配置读取器和数据管道。它说明如何在
 调用方预算约束下准入 JSON，同时保留 Serde 数据模型；它不替代 `serde_json`，也不负责应用
 数据模式。
 
@@ -45,7 +45,7 @@
 ```toml
 [dependencies]
 qubit-json = "^0.14"
-qubit-budget = { version = "0.10", features = ["json"] }
+qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
 
@@ -700,6 +700,65 @@ fn main() -> Result<(), JsonDecodeError> {
 预算类型兼容的另一个解码器。规范化无需改写时，文档文本可以借用原始输入；需要改写时，文档会持有新分配的文本。
 借用结果受准备文档的生命周期约束。借用规则遵循 Serde 的表示方式：未转义的 JSON 字符串可以借用文档内容，包含转义的字符串则必须构造
 自有数据。
+
+准备文档和消费文档可以使用不同的解码器。消费者不再支付两项输入预算，但每次解码仍会计入值预算：
+
+```rust
+use qubit_budget::json::JsonDecodeLimits;
+use qubit_json::decode::JsonDecodeError;
+use qubit_json::decode::JsonDecodeErrorKind;
+use qubit_json::decode::NormalizingJsonDecodePolicy;
+use qubit_json::decode::NormalizingJsonDecoder;
+use serde_json::Value;
+
+fn main() -> Result<(), JsonDecodeError> {
+    let mut preparer = NormalizingJsonDecoder::with_limits(
+        NormalizingJsonDecodePolicy::lenient(),
+        JsonDecodeLimits::new(),
+    );
+    let document = preparer.prepare_str(r#"{"ok":true}"#)?;
+
+    let consumer_limits = JsonDecodeLimits::builder()
+        .max_input_bytes(0_usize)
+        .max_normalized_input_bytes(0_usize)
+        .max_nodes(2_usize)
+        .build();
+    let mut consumer = NormalizingJsonDecoder::with_limits(
+        NormalizingJsonDecodePolicy::lenient(),
+        consumer_limits,
+    );
+    let value: Value = consumer.decode_precharged_document(&document)?;
+    assert_eq!(value["ok"], true);
+    assert_eq!(consumer.session().input_budget().expect("输入预算").used(), 0);
+    assert_eq!(
+        consumer
+            .session()
+            .normalized_input_budget()
+            .expect("规范化输入预算")
+            .used(),
+        0,
+    );
+
+    let value_limited = JsonDecodeLimits::builder()
+        .max_input_bytes(0_usize)
+        .max_normalized_input_bytes(0_usize)
+        .max_nodes(1_usize)
+        .build();
+    let mut rejected_consumer = NormalizingJsonDecoder::with_limits(
+        NormalizingJsonDecodePolicy::lenient(),
+        value_limited,
+    );
+    let error = rejected_consumer
+        .decode_precharged_document::<Value>(&document)
+        .expect_err("值预算应拒绝对象及其成员");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+    assert_eq!(
+        rejected_consumer.session().input_budget().expect("输入预算").used(),
+        0,
+    );
+    Ok(())
+}
+```
 
 ### 接入调用方持有的 Serde 反序列化器
 

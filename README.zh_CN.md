@@ -19,7 +19,7 @@
 ```toml
 [dependencies]
 qubit-json = "^0.14"
-qubit-budget = { version = "0.10", features = ["json"] }
+qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
 
@@ -28,7 +28,7 @@ serde_json = "1.0"
 ```toml
 [dependencies]
 qubit-json = { version = "^0.14", path = "../rs-json" }
-qubit-budget = { version = "0.10", features = ["json"] }
+qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
 

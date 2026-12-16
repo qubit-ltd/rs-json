@@ -1,6 +1,6 @@
 # Qubit JSON user guide
 
-This guide targets Rust 1.94+ applications using `qubit-json` 0.14. It is for
+This guide targets Rust 1.100.1 applications using `qubit-json` 0.14. It is for
 services, configuration readers, and data pipelines that must admit JSON under
 caller-owned resource limits while keeping Serde's data model. It does not
 replace `serde_json` or impose application schemas.
@@ -61,7 +61,7 @@ while developing against unpublished changes:
 ```toml
 [dependencies]
 qubit-json = "^0.14"
-qubit-budget = { version = "0.10", features = ["json"] }
+qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
 
@@ -872,6 +872,66 @@ text when rewriting requires allocation. Borrowed decode results are tied to
 the prepared document and cannot outlive it. Borrowing follows Serde's
 representation rules: unescaped JSON strings can
 borrow from the document, while escaped strings require owned targets.
+
+Preparation and consumption can use separate decoders. The consumer does not
+pay either input budget again, but it still pays for each decoded value:
+
+```rust
+use qubit_budget::json::JsonDecodeLimits;
+use qubit_json::decode::JsonDecodeError;
+use qubit_json::decode::JsonDecodeErrorKind;
+use qubit_json::decode::NormalizingJsonDecodePolicy;
+use qubit_json::decode::NormalizingJsonDecoder;
+use serde_json::Value;
+
+fn main() -> Result<(), JsonDecodeError> {
+    let mut preparer = NormalizingJsonDecoder::with_limits(
+        NormalizingJsonDecodePolicy::lenient(),
+        JsonDecodeLimits::new(),
+    );
+    let document = preparer.prepare_str(r#"{"ok":true}"#)?;
+
+    let consumer_limits = JsonDecodeLimits::builder()
+        .max_input_bytes(0_usize)
+        .max_normalized_input_bytes(0_usize)
+        .max_nodes(2_usize)
+        .build();
+    let mut consumer = NormalizingJsonDecoder::with_limits(
+        NormalizingJsonDecodePolicy::lenient(),
+        consumer_limits,
+    );
+    let value: Value = consumer.decode_precharged_document(&document)?;
+    assert_eq!(value["ok"], true);
+    assert_eq!(consumer.session().input_budget().expect("input budget").used(), 0);
+    assert_eq!(
+        consumer
+            .session()
+            .normalized_input_budget()
+            .expect("normalized input budget")
+            .used(),
+        0,
+    );
+
+    let value_limited = JsonDecodeLimits::builder()
+        .max_input_bytes(0_usize)
+        .max_normalized_input_bytes(0_usize)
+        .max_nodes(1_usize)
+        .build();
+    let mut rejected_consumer = NormalizingJsonDecoder::with_limits(
+        NormalizingJsonDecodePolicy::lenient(),
+        value_limited,
+    );
+    let error = rejected_consumer
+        .decode_precharged_document::<Value>(&document)
+        .expect_err("the value budget must reject the object and its member");
+    assert_eq!(error.kind(), JsonDecodeErrorKind::Budget);
+    assert_eq!(
+        rejected_consumer.session().input_budget().expect("input budget").used(),
+        0,
+    );
+    Ok(())
+}
+```
 
 ### Integrate a caller-owned Serde deserializer
 
