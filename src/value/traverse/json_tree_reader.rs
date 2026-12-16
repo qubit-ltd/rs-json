@@ -105,7 +105,7 @@ where
     /// # Parameters
     ///
     /// * `value` - Root JSON value to process.
-    /// * `visitor` - Visitor invoked around each admitted node.
+    /// * `visitor` - Visitor invoked for visited nodes.
     ///
     /// # Returns
     ///
