@@ -521,8 +521,8 @@ match error {
 Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-对于布尔值和 null 字面量，`TokenFirst` 会先准入完整字面量，再检查分隔符：`truex` 会先准入 `true`，随后在对象分隔符处报错。
-数字候选遵循另一套规则。`TokenFirst` 会按 `[0-9eE+.-]` 收集完整候选并先校验，因此 `1-2` 是 `InvalidNumber`；
+对于布尔值和 null 字面量，`TokenFirst` 会先准入完整字面量，再检查分隔符：在 `{"a":truex}` 中，它会先准入 `true`，随后在对象分隔符处报错。
+根输入 `truex` 会在尾随输入处报错，数组 `[truex]` 则会在数组分隔符处报错。数字候选遵循另一套规则。`TokenFirst` 会按 `[0-9eE+.-]` 收集完整候选并先校验，因此 `1-2` 是 `InvalidNumber`；
 `1x` 则先准入 `1`，再由根文档的尾随输入检查或外层容器的分隔符检查拒绝 `x`。`Immediate` 处理 `1-2` 时，可能先将合法前缀 `1`
 交给数字策略回调，然后以 `TrailingCharacters` reason 和 `TrailingInput` context 拒绝 `-`。
 

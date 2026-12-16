@@ -632,8 +632,10 @@ Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 For boolean and null literals, `TokenFirst` admits the complete literal before
-checking its delimiter: `truex` admits `true` and then fails at the object
-separator. Numeric candidates follow separate rules. `TokenFirst` collects a
+checking its delimiter: in `{"a":truex}`, it admits `true` and then fails at
+the object's separator. The same malformed literal is reported at the
+trailing input for root `truex` and at the array separator for `[truex]`.
+Numeric candidates follow separate rules. `TokenFirst` collects a
 complete candidate from `[0-9eE+.-]` and validates it first, so `1-2` is
 `InvalidNumber`; `1x` admits `1` and then fails at root trailing input or the
 enclosing container separator. Under `Immediate`, `1-2` can call the number
