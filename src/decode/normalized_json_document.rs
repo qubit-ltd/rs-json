@@ -90,6 +90,14 @@ use std::borrow::Cow;
 ///         .used(),
 ///     0,
 /// );
+/// assert_eq!(
+///     rejected_consumer
+///         .session()
+///         .normalized_input_budget()
+///         .expect("normalized input budget")
+///         .used(),
+///     0,
+/// );
 /// # Ok::<(), qubit_json::decode::JsonDecodeError>(())
 /// ```
 #[derive(Debug, Clone)]
