@@ -260,9 +260,11 @@ Value = Null | Bool | Number | String | Array(Vec<Value>) | Object(Map<String, V
 [JSON 数字契约](doc/number_contract.zh_CN.md)。
 
 JCS 编码中，`Budget` 表示值或输出限制拒绝了操作；`WorkingMemory` 表示单独配置的辅助容量上限不足，
-该上限通过 `JcsEncoder::with_limits(limits, max_working_bytes)` 设置。
-值准入发生在渲染之前，准入遍历栈不受这项工作内存限制约束。需要限制这段遍历时，应同时配置
-`max_depth` 和 `max_nodes`。工作内存限制约束的是 renderer 集合容量，不是精确的堆内存上限。
+该上限通过 `JcsEncoder::with_limits(limits, max_working_bytes)` 设置。对
+`write_buffered` 和 `write_incremental` 两种写入路径，`max_working_bytes` 只限制 renderer 的遍历栈和
+活动对象成员表。启用值限制时，渲染前还会执行独立的 `JsonTreeReader::account` 准入遍历，其栈不受
+`max_working_bytes` 限制；可配置 `max_depth` 限制这次遍历的深度，并用 `max_nodes` 限制准入树的节点数。
+该容量限制不包含输入 `Value`、分配器元数据或输出缓冲区容量，也不是精确的堆内存上限。
 
 ## 明确边界
 
@@ -300,7 +302,10 @@ JCS 编码中，`Budget` 表示值或输出限制拒绝了操作；`WorkingMemor
   不做 Unicode 规范化；该 API 不验证规范字节。
 - `JcsEncoder::write_buffered` 和 `write_incremental` 在后续写入或 flush 失败时，可能在外部目标留下已经接受的字节，
   这些字节会计入输出预算。增量模式直接写入，并在成功时 flush；值预算只在完整操作成功后提交。
-  `max_working_bytes` 限制遍历栈和对象排序表的辅助容量，不限制输入 `Value`、分配器元数据或输出缓冲区容量。
+  对两种写入路径，`max_working_bytes` 只限制 renderer 的遍历栈和活动对象成员表。启用值限制时，
+  渲染前的独立 `JsonTreeReader::account` 准入遍历使用自己的栈，不受这项限制约束；可配置 `max_depth`
+  限制准入深度，并用 `max_nodes` 限制准入树的节点数。该容量限制不包含输入 `Value`、分配器元数据或
+  输出缓冲区容量，也不是精确的堆内存上限。
 - 诊断信息默认脱敏。严格解码器通过 `JsonDecoder::with_diagnostic_policy` 配置，规范化
   解码器通过其规范化策略配置。脱敏错误只保留稳定分类和源坐标，不保留意外字节、token、
   键/值文本或 parser/Serde 来源。只有在输入派生来源可以安全保留和记录时，才启用
