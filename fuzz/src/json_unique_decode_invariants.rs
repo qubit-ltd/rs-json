@@ -133,7 +133,9 @@ pub fn assert_validated_admission_invariants(input: &[u8]) {
             }
             let options = builder.build();
             let mut decoder = JsonDecoder::with_limits(decode_limits(input, usize::MAX));
-            let result = decoder.decode_unique_validated_utf8(input, &options, |_, token| {
+            let mut events = Vec::new();
+            let result = decoder.decode_unique_validated_utf8(input, &options, |path, token| {
+                events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
                 let end = token
                     .offset()
                     .checked_add(token.raw().len())
@@ -164,6 +166,9 @@ pub fn assert_validated_admission_invariants(input: &[u8]) {
                 assert!(*offset <= input.len());
             }
             let accepted = result.ok();
+            if accepted.is_some() && is_within_reference_domain(input) {
+                assert_number_events_match_reference(input, &events);
+            }
             if maximum.is_none() {
                 let mut baseline = JsonDecoder::with_limits(decode_limits(input, usize::MAX));
                 let expected = baseline.decode_value_utf8(input).ok();
