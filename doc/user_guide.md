@@ -1260,8 +1260,9 @@ general replacement when exact integer representation is required.
 ### Read and mutate existing trees
 
 Use `JsonTreeReader` when the admitted HTTP document must be inspected without
-changing it. This standalone visitor counts the root and its descendants under
-a separate value budget, then publishes accounting only after traversal succeeds:
+changing it. With finite limits, this standalone visitor counts the root and
+its descendants under a separate value budget, then publishes accounting only
+after traversal succeeds:
 
 ```rust
 use std::convert::Infallible;
@@ -1303,8 +1304,15 @@ receive `JsonTreeContext { depth, location }`: the root has depth one and
 locations in their immediate parent, not a complete path. For a protected
 decoded document, replace `&value` with `owner.as_value()`.
 
-For an existing value, `JsonTreeReader::account` stages complete-tree charges
-in the caller's transaction without invoking a visitor. `JsonTreeMutator`
+For an existing value, `JsonTreeReader::account` with finite limits traverses
+the complete tree and stages its node and payload charges in the caller's
+transaction without invoking a visitor. The caller decides whether to commit
+that transaction. With unlimited limits, `account` returns `Ok(())` directly
+without traversing or measuring the tree, so success does not mean it was
+accounted. `process` keeps its visitor semantics independently of accounting:
+with finite limits, resource admission happens before the corresponding visitor
+callback; with unlimited limits, it still calls visitors in the same order but
+skips budget measurement. `JsonTreeMutator`
 first admits the original tree, then runs in-place visitor callbacks, and
 finally admits the mutated tree:
 
@@ -1356,8 +1364,9 @@ Its errors are
 `JsonTreeMutateError::InputBudget`, `::Visitor`, and `::OutputBudget`; visitor
 and output failures retain mutations already made to the value. A visitor can
 return `JsonTreeControl::SkipSubtree` to skip descendant callbacks, but final
-output accounting still covers every resulting descendant. The reader admits
-each node before its callback. The mutator admits the complete input first,
+output accounting still covers every resulting descendant. With finite limits,
+the reader admits each node before its callback; with unlimited limits, it
+invokes callbacks while skipping budget measurement. The mutator admits the complete input first,
 then visits nodes (including descendants introduced by earlier callbacks),
 then admits the complete result. Output limits do not cap callback count or
 intermediate expansion: visitors that add descendants must ensure their own
@@ -1365,7 +1374,9 @@ traversal terminates. `SkipSubtree` skips callback descent at that node; it
 does not skip final output admission.
 
 For visitor-based traversal, `JsonTreeReader::process` stops immediately on an
-admission or visitor error. Earlier `enter` callbacks are not guaranteed
+admission or visitor error. Resource admission precedes the corresponding
+callback when limits are finite; unlimited transactions skip admission while
+preserving callback order. Earlier `enter` callbacks are not guaranteed
 matching `leave` callbacks, and visitor side effects are not undone. Charges
 already staged in the caller's transaction are not rolled back by `process`.
 A visitor error alone does not poison that transaction; a budget rejection

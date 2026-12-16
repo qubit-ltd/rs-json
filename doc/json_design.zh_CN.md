@@ -285,16 +285,19 @@ TokenFirst 字符串扫描先按引号内的源文本字节检查额度，再处
 `JsonTreeReader` 按现有 `serde_json::Number` 的紧凑显示字节数计量，不转成 `f64`，也不改写当前表示。启用 `arbitrary_precision` 时可据此核算宽数字；这不代表普通或 JCS 编码器会接受它。
 
 `JsonTreeReader` 对不可变 `Value` 执行深度优先 enter/leave 遍历；`JsonTreeMutator` 对可变
-`Value` 执行 visitor 驱动的非递归遍历。reader 在对应回调前准入节点及其计量字段；mutator 则在首个
-回调前准入完整输入树，并在遍历后准入完整结果。
+`Value` 执行 visitor 驱动的非递归遍历。有限限制下，reader 在对应回调前准入节点及其计量字段；
+无限事务下仍按相同顺序调用访问器，但省略预算准入与计量。mutator 则在首个回调前准入完整输入树，
+并在遍历后准入完整结果。
 
-`JsonTreeReader::account` 复用 reader 的同一非递归遍历，在调用方已有 transaction 中暂存整棵树
-的消耗，不调用 visitor，也不创建或提交 transaction；失败直接返回 `MeasuredBudgetError`。
-`JsonTreeBudgetTracker` 在完整成功后提交该路径，为整棵 materialized tree 提供自有、可 reset
-的 budget。`JsonTreeMutator` 先准入原始 tree，再执行 visitor 驱动的原地修改，最后准入完整的
+有限限制下，`JsonTreeReader::account` 复用 reader 的同一非递归遍历，在调用方已有 transaction 中
+暂存整棵树所有节点及负载用量，不调用 visitor，也不创建或提交 transaction；调用方决定是否提交，
+失败直接返回 `MeasuredBudgetError`。无限事务下，`account` 直接返回 `Ok(())`，省略树遍历与计量，
+因此成功不表示整棵树已计量。`JsonTreeBudgetTracker` 在有限限制下完整成功后提交该路径，为整棵
+materialized tree 提供自有、可 reset 的 budget。`JsonTreeMutator` 先准入原始 tree，再执行 visitor 驱动的原地修改，最后准入完整的
 修改后 tree。它返回 `JsonTreeMutateError::InputBudget`、`::Visitor` 或 `::OutputBudget`；visitor
 和输出失败会保留已执行的修改。`JsonTreeControl::SkipSubtree` 只影响后代回调，最终输出记账
-仍覆盖所有结果后代。reader 在回调前逐节点准入；mutator 的输出准入则在全部回调完成后执行。
+仍覆盖所有结果后代。有限限制下，reader 在回调前逐节点准入；无限事务下省略计量但保留访问器回调。
+mutator 的输出准入则在全部回调完成后执行。
 visitor 若创建新后代，需要自行限制回调工作量并确保遍历终止。`JsonTreeProcessError` 区分 reader
 基础设施 budget 失败和业务 visitor 失败。
 

@@ -485,14 +485,19 @@ to bound all temporary heap allocations.
 
 `JsonTreeReader` performs depth-first enter/leave traversal over an immutable
 `Value`; `JsonTreeMutator` performs visitor-driven, non-recursive traversal
-over a mutable `Value`. The reader admits each node and its measured fields
-before the matching callback. The mutator admits the complete input tree
-before its first callback and admits the complete result after traversal.
+over a mutable `Value`. With finite limits, the reader admits each node and its
+measured fields before the matching callback. With unlimited limits, it still
+calls visitors in the same order but skips budget admission and measurement.
+The mutator admits the complete input tree before its first callback and admits
+the complete result after traversal.
 
-`JsonTreeReader::account` stages complete-tree charges in an existing caller
-transaction without invoking a visitor or creating and committing another
-transaction. `JsonTreeBudgetTracker` commits that path after success and
-provides an owned, resettable budget for materialized trees.
+With finite limits, `JsonTreeReader::account` traverses the complete tree and
+stages all node and payload charges in an existing caller transaction without
+invoking a visitor or creating and committing another transaction. The caller
+decides whether to commit. With unlimited limits, it returns `Ok(())` directly
+without traversal or measurement, so success does not mean the complete tree
+was accounted. `JsonTreeBudgetTracker` commits the finite-limit path after
+success and provides an owned, resettable budget for materialized trees.
 
 `JsonTreeMutator` first admits the original tree, then runs visitor-driven
 in-place mutations, and finally admits the complete result. It returns

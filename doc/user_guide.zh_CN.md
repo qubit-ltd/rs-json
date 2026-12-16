@@ -1024,8 +1024,8 @@ Ok::<(), qubit_json::decode::JsonDecodeError<JsonResource>>(())
 
 ### 读取与修改已有值树
 
-HTTP 文档通过准入后，若只需检查内容而不修改，可以使用 `JsonTreeReader`。下面的独立访问器
-在单独的值预算下统计根节点及其后代，只有遍历成功后才提交计量：
+HTTP 文档通过准入后，若只需检查内容而不修改，可以使用 `JsonTreeReader`。在有限限制下，下面的
+独立访问器会在单独的值预算下统计根节点及其后代，只有遍历成功后才提交计量：
 
 ```rust
 use std::convert::Infallible;
@@ -1066,8 +1066,11 @@ Ok::<(), Box<dyn std::error::Error>>(())
 后代的位置为 `ArrayElement { index }` 或 `ObjectValue { key }`，描述直接父容器中的位置，
 不是完整路径。处理已经解码的受保护树时，将示例中的 `&value` 换成 `owner.as_value()` 即可。
 
-对于已有值，`JsonTreeReader::account` 会在调用方事务中暂存整棵树的资源用量，但不会调用
-访问器。`JsonTreeMutator` 先准入原始值树，再执行原地访问器回调，最后准入修改后的值树：
+对于已有值，`JsonTreeReader::account` 在有限限制下遍历整棵树，并在调用方事务中暂存所有节点及负载
+用量，但不会调用访问器。是否提交该事务由调用方决定。无限事务下，`account` 直接返回 `Ok(())`，
+省略树遍历与计量，因此成功不表示整棵树已计量。`process` 的访问语义独立于计量：有限值限制下，
+资源准入先于对应访问回调；无限事务下仍按相同顺序调用访问器，但省略预算计量。`JsonTreeMutator`
+先准入原始值树，再执行原地访问器回调，最后准入修改后的值树：
 
 ```rust
 use std::convert::Infallible;
@@ -1115,12 +1118,14 @@ assert_eq!(value, json!({"name": "qubit"}));
 
 错误分别是 `JsonTreeMutateError::InputBudget`、`::Visitor` 和 `::OutputBudget`；访问器或输出
 预算失败不会回滚已经完成的修改。访问器可以返回 `JsonTreeControl::SkipSubtree` 跳过后代回调，
-但最终输出记账仍会覆盖修改后值树的全部后代。reader 在每次回调前准入对应节点；mutator 则先准入
+但最终输出记账仍会覆盖修改后值树的全部后代。有限限制下，reader 在每次回调前准入对应节点；无限
+事务下仍调用访问器但省略预算计量。mutator 则先准入
 完整输入，再访问节点（包括此前回调新增的后代），最后准入完整结果。输出限制不会限制回调次数或
 中间扩展量；会新增后代的访问器要自行保证遍历能终止。`SkipSubtree` 只跳过该节点的后代回调，
 不会跳过最终输出准入。
 
-使用 visitor 遍历时，`JsonTreeReader::process` 遇到准入或 visitor 错误会立即停止。先前的 `enter`
+使用 visitor 遍历时，`JsonTreeReader::process` 遇到准入或 visitor 错误会立即停止。有限限制下，资源
+准入先于对应回调；无限事务下省略准入并保持回调顺序。先前的 `enter`
 回调不保证都有对应的 `leave`，visitor 副作用也不会撤销。已经暂存在调用方事务中的计费不会由
 `process` 回滚。visitor 错误本身不会使事务无法提交；预算拒绝会阻止事务成功提交。若要仅在整次遍历
 成功后发布用量，应在完全成功后才 commit，失败时丢弃事务；visitor 状态需要单独重建或恢复。

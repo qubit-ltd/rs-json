@@ -94,6 +94,9 @@ where
     }
 
     /// Processes every node in depth-first order without Rust recursion.
+    /// With finite limits, each node is admitted and its measured use staged
+    /// before its `enter` callback. With unlimited limits, callbacks still run
+    /// in the same order, but budget admission and measurement are skipped.
     ///
     /// # Type Parameters
     ///
@@ -165,22 +168,26 @@ where
 
     /// Accounts every node and payload without invoking a domain visitor.
     ///
-    /// The charges remain staged in the borrowed transaction. The caller
-    /// decides whether to commit it after any surrounding work succeeds.
+    /// With finite limits, every node and payload is measured and staged in
+    /// the borrowed transaction. The caller decides whether to commit it
+    /// after any surrounding work succeeds. With unlimited limits, this
+    /// method returns `Ok(())` without traversing or measuring the tree, so
+    /// success does not mean the complete tree was accounted.
     ///
     /// # Parameters
     ///
-    /// * `value` - Root JSON value whose complete tree is admitted.
+    /// * `value` - Root JSON value to account when the transaction has finite
+    ///   limits.
     ///
     /// # Returns
     ///
-    /// `Ok(())` after every node and payload has been staged in the borrowed
-    /// transaction.
+    /// `Ok(())` after every node and payload has been staged when limits are
+    /// finite, or immediately without traversal when limits are unlimited.
     ///
     /// # Errors
     ///
-    /// Returns the first measured budget rejection encountered during the
-    /// traversal.
+    /// Returns the first measured budget rejection encountered during a
+    /// finite-limit traversal.
     pub fn account(&mut self, value: &Value) -> Result<(), MeasuredBudgetError<R, Q>> {
         if !self.enforce_limits {
             return Ok(());
