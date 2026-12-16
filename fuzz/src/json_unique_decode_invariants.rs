@@ -33,10 +33,12 @@ use serde_json::Value;
 
 use crate::json_number_contract::numbers_fit_contract;
 use crate::json_number_contract::parse_strict_reference_number;
+use crate::json_reference::replace_raw_value_protocol_key;
 use crate::json_syntax_reference::validate_json_syntax;
 use crate::unique_decode_reference::parse_unique_literal_value;
 
 const MAX_REFERENCE_OPENING_DELIMITERS: usize = 64;
+const RAW_VALUE_PROTOCOL_NAME: &str = "$serde_json::private::RawValue";
 const REDACTED_DUPLICATE_FIXTURE: &[u8] =
     b"{\"unique-decode-sensitive-marker-7f3a\":1,\"unique-decode-sensitive-marker-7f3a\":2}";
 const SENSITIVE_MARKER: &str = "unique-decode-sensitive-marker-7f3a";
@@ -319,7 +321,8 @@ fn compare_number_events(
 /// Walks known-valid source bytes, skipping complete strings and retaining
 /// number token offsets and decoded object paths in source order.
 fn scan_reference_numbers(input: &[u8]) -> Vec<ReferenceNumber> {
-    let mut scanner = NumberScanner { input, offset: 0, numbers: Vec::new() };
+    let (_, replacement_key) = replace_raw_value_protocol_key(input);
+    let mut scanner = NumberScanner { input, offset: 0, numbers: Vec::new(), replacement_key };
     scanner.skip_whitespace();
     scanner.value(&mut Vec::new());
     scanner.skip_whitespace();
@@ -327,7 +330,12 @@ fn scan_reference_numbers(input: &[u8]) -> Vec<ReferenceNumber> {
     scanner.numbers
 }
 
-struct NumberScanner<'a> { input: &'a [u8], offset: usize, numbers: Vec<ReferenceNumber> }
+struct NumberScanner<'a> {
+    input: &'a [u8],
+    offset: usize,
+    numbers: Vec<ReferenceNumber>,
+    replacement_key: String,
+}
 impl NumberScanner<'_> {
     fn skip_whitespace(&mut self) {
         while self.input.get(self.offset).is_some_and(u8::is_ascii_whitespace) { self.offset += 1; }
@@ -361,6 +369,11 @@ impl NumberScanner<'_> {
                 self.offset += 1; self.skip_whitespace();
                 while self.input[self.offset] != b'}' {
                     let key = self.string(); self.skip_whitespace(); self.offset += 1;
+                    let key = if key == RAW_VALUE_PROTOCOL_NAME {
+                        self.replacement_key.clone()
+                    } else {
+                        key
+                    };
                     path.push(JsonPathSegment::Key(key)); self.value(path); path.pop(); self.skip_whitespace();
                     if self.input[self.offset] == b',' { self.offset += 1; self.skip_whitespace(); }
                 }
@@ -372,7 +385,15 @@ impl NumberScanner<'_> {
                 let end = self.offset;
                 let raw = std::str::from_utf8(&self.input[start..end]).expect("known-valid number is UTF-8");
                 let value = parse_strict_reference_number(raw).expect("known-valid reference number");
-                self.numbers.push(ReferenceNumber { path: path.clone(), start, end, value });
+                let mut restored_path = path.clone();
+                for segment in &mut restored_path {
+                    if let JsonPathSegment::Key(key) = segment
+                        && key == &self.replacement_key
+                    {
+                        *key = RAW_VALUE_PROTOCOL_NAME.to_owned();
+                    }
+                }
+                self.numbers.push(ReferenceNumber { path: restored_path, start, end, value });
             }
             _ => { while self.input.get(self.offset).is_some_and(u8::is_ascii_alphabetic) { self.offset += 1; } }
         }
