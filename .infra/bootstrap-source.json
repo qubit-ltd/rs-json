@@ -20,7 +20,7 @@
     },
     ".infra/bin/ci-check.sh": {
       "executable": true,
-      "sha256": "eaae01d91210ef0a66f64c708ca3e2f40e7168b90794ed64250803a21afc6164"
+      "sha256": "33e3b8848f417f2039b30bf7c7c47eb6c9f25991059ab87dd5a5c075420ae7f3"
     },
     ".infra/bin/coverage.sh": {
       "executable": true,

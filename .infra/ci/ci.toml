@@ -1,4 +1,4 @@
-# The locked root + fuzz serde_json matrix runs in ci.yml's local matrix job.
+# `./.infra/bin/ci-check.sh` runs `.infra/ci/check-json-feature-matrix.py` once on full local runs.
 tasks = ["style", "clippy", "coverage-cfg-clippy", "verify", "strict-doc", "readme", "release-build", "miri", "fuzz", "package", "coverage", "audit"]
 
 [local]
