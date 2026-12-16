@@ -83,15 +83,14 @@ consumer-local feature:
 The serde_json feature matrix also tests this root crate, not a downstream
 fixture: it runs eight root-crate combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order`, plus four
-first-party fuzz feature groups. All 12 groups share the `serde_json` version
-recorded in the current `Cargo.lock`. The visible check name
-`Feature matrix (serde-json-default)` identifies the root-crate default-
-`serde_json` matrix step; the same CI job also runs the four fuzz groups. The
-full documented matrix entrypoint covers all eight root combinations plus
-those four groups (12 total). Each matrix Cargo command uses `--locked`, so it
-does not switch dependency versions or write the lockfile. The manifest uses
-the `^1.0` requirement, and project maintenance updates dependencies to the
-latest available versions.
+first-party fuzz feature groups. The existing CI check
+`Feature matrix (serde-json-default)` covers all 12 groups: eight root-crate
+combinations and four first-party fuzz combinations. All use the
+`serde_json` version recorded in the current `Cargo.lock`. The
+workflow step is named `Run locked root and fuzz feature matrix`. Each matrix
+Cargo command uses `--locked`, so it does not switch dependency versions or
+write the lockfile. The manifest uses the `^1.0` requirement, and project
+maintenance updates dependencies to the latest available versions.
 
 ```rust
 use qubit_budget::json::JsonDecodeLimits;

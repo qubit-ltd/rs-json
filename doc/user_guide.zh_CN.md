@@ -63,8 +63,10 @@ JCS 示例使用 `rust,ignore` 围栏，因为它们依赖可选 feature；由�
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`。
 serde_json feature 矩阵同样测试根 crate，而非下游 fixture：它运行 `jcs`、
 `serde_json/arbitrary_precision`、`serde_json/preserve_order` 的八种根 crate 组合，以及四组第一方 fuzz feature 组合。
-12 组共享当前 `Cargo.lock` 锁定的 `serde_json` 版本。可见检查名 `Feature matrix (serde-json-default)` 标识根 crate 使用默认 `serde_json` feature 的矩阵步骤；同一个 CI job 还会运行四组 fuzz。
-完整的矩阵入口覆盖根 crate 的八种组合和四组 fuzz（共 12 组）。矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本或改写锁文件。manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本。
+12 组共享当前 `Cargo.lock` 锁定的 `serde_json` 版本。现有 CI 检查名
+`Feature matrix (serde-json-default)` 覆盖全部 12 组；workflow 执行步骤名为
+`Run locked root and fuzz feature matrix`。矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本或改写锁文件。
+manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本。
 
 ```rust
 use qubit_budget::json::JsonDecodeLimits;

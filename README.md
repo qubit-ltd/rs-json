@@ -403,15 +403,14 @@ renderer collection capacity, not an exact heap ceiling.
 `--all-features` covers this root crate's declared features. The feature matrix
 runs the root crate tests with eight combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order`, using the
-`serde_json` version already recorded in the current `Cargo.lock`. The locked
-matrix covers eight root-crate feature combinations and four first-party fuzz
-feature groups, all sharing that `serde_json` version. The visible check name
-`Feature matrix (serde-json-default)` identifies the root-crate default-
-`serde_json` matrix step. The same CI job also runs the four fuzz groups; the
-full documented matrix entrypoint covers all eight root combinations and those
-four groups (12 total). Each matrix command uses `--locked`, so it does not
-switch dependency versions. The manifest uses the `^1.0` requirement, and
-project maintenance updates dependencies to the latest available versions.
+`serde_json` version already recorded in the current `Cargo.lock`. The existing
+CI check `Feature matrix (serde-json-default)` covers eight root-crate
+combinations and four first-party fuzz feature combinations (12 total), all
+using that locked `serde_json` version. Its workflow step is named
+`Run locked root and fuzz feature matrix`. Every matrix command uses
+`--locked`, so it does not switch dependency versions. The manifest uses the
+`^1.0` requirement, and project maintenance updates dependencies to the latest
+available versions.
 The crate consumes map entries through the stable iterator interface. The
 `rust,ignore` examples require the optional JCS
 dependency feature; the commands below explicitly run them after enabling
@@ -431,7 +430,7 @@ cargo test --locked --doc --features jcs -- --include-ignored
 # Verify examples from an external consumer crate; its dependency enables jcs
 cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored
 
-# Run the root-crate serde_json feature matrix (eight combinations, locked version)
+# Run the CI matrix: eight root-crate and four first-party fuzz combinations, locked serde_json
 python3 .infra/ci/check-json-feature-matrix.py
 
 # Run the project checks for this crate

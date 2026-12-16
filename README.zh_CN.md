@@ -325,9 +325,9 @@ JCS 编码中，`Budget` 表示值或输出限制拒绝了操作；`WorkingMemor
 
 `--all-features` 覆盖根 crate 自身声明的 feature。功能矩阵会针对当前 `Cargo.lock` 中
 锁定的 `serde_json` 版本，以根 crate 测试运行 `jcs`、`serde_json/arbitrary_precision`、
-`serde_json/preserve_order` 的八种组合；另外还有四组共享该锁定版本的第一方 fuzz feature 组合。可见检查名
-`Feature matrix (serde-json-default)` 标识根 crate 使用默认 `serde_json` feature 的矩阵步骤；同一个 CI job 还会运行这四组 fuzz。
-完整的矩阵入口覆盖根 crate 的八种组合和四组 fuzz（共 12 组）。矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本。
+`serde_json/preserve_order` 的八种组合，以及四组第一方 fuzz feature 组合（共 12 组），全部使用当前锁定版本。
+现有 CI 检查名 `Feature matrix (serde-json-default)` 覆盖这 12 组；workflow 执行步骤名为
+`Run locked root and fuzz feature matrix`。矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本。
 manifest 采用 `^1.0` 版本要求，项目维护时会将依赖更新到可用的最新版本。crate 通过稳定的迭代器接口消费 map 成员。
 
 ```bash
@@ -344,7 +344,7 @@ cargo test --locked --doc --features jcs -- --include-ignored
 # 验证外部消费者 crate 中的示例；其依赖启用了 jcs
 cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored
 
-# 运行根 crate 的 serde_json feature 矩阵（锁定版本下的八组组合）
+# 运行 CI 矩阵：八组根 crate 和四组第一方 fuzz 组合，共用锁定的 serde_json
 python3 .infra/ci/check-json-feature-matrix.py
 
 # 运行本项目检查
