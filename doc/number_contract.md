@@ -181,10 +181,16 @@ representation path as the unbounded entry point. Fraction and exponent tokens
 must be finite; underflow and decimal rounding follow the active backend. When
 another dependency enables `serde_json/arbitrary_precision`, accepted long
 fractional or exponent values can use the backend's `Number` representation;
-this feature does not permit overflow such as `1e400`. The CI feature matrix
-tests the current `Cargo.lock` resolution with all
-features enabled. The project's local hook separately tests its eight locked
-feature combinations. Without `arbitrary_precision`, fractional and exponent
+this feature does not permit overflow such as `1e400`. The locked feature
+matrix uses the current `Cargo.lock` resolution for eight root-crate groups
+and four fuzz-crate groups. The root groups cover every combination of `jcs`,
+`serde_json/arbitrary_precision`, and `serde_json/preserve_order`; the fuzz
+groups are default, `arbitrary-precision`, `preserve-order`, and both together.
+Run the matrix with `python3 .infra/ci/check-json-feature-matrix.py`. The
+separate `cargo test --locked --all-features` command enables every declared
+root-crate feature, including `jcs-allocation-diagnostics`; that diagnostic
+feature is not an extra matrix group. Without `arbitrary_precision`,
+fractional and exponent
 values use the backend's finite `f64` representation and may be rounded or
 underflow; with it, accepted long decimal lexemes can remain in the backend
 `Number` representation. The last-wins contract does not promise a fixed

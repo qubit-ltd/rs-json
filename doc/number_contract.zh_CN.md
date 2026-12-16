@@ -143,9 +143,13 @@ JCS 与唯一键 `Value` 构造复用共享 builder，没有独立固定容器�
 `decode_value_last_wins_utf8_with_container_limit` 会先按普通严格契约校验源数字词法，再由当前启用的
 `serde_json` 后端构造 `Number`。带容器上限的入口复用相同的数字表示路径。小数和指数 token 必须是有限值；
 下溢及十进制舍入沿用当前后端行为。若其他依赖启用了 `serde_json/arbitrary_precision`，后端 `Number`
-表示可以保存允许的长小数或指数数值；该 feature 不会放行 `1e400` 这样的溢出值。CI feature 矩阵使用当前
-`Cargo.lock` 解析并启用全部 feature；项目本地 hook 另行运行八组锁定的
-feature 组合。未启用 `arbitrary_precision` 时，小数和指数使用后端有限
+表示可以保存允许的长小数或指数数值；该 feature 不会放行 `1e400` 这样的溢出值。锁定的 feature 矩阵基于当前
+`Cargo.lock` 解析运行根 crate 的八组配置和 fuzz crate 的四组配置。根 crate 组合覆盖 `jcs`、
+`serde_json/arbitrary_precision`、`serde_json/preserve_order` 的全部组合；fuzz 组合为默认配置、
+`arbitrary-precision`、`preserve-order` 以及两者同时启用。运行入口是
+`python3 .infra/ci/check-json-feature-matrix.py`。单独运行 `cargo test --locked --all-features` 会启用根 crate
+声明的全部 feature，包括 `jcs-allocation-diagnostics`；这个诊断 feature 不属于上述矩阵组。未启用
+`arbitrary_precision` 时，小数和指数使用后端有限
 `f64` 表示，可能舍入或下溢；启用后，允许的长十进制词法可以保留在后端 `Number` 表示中。last-wins
 契约不保证 `-0` 的固定表示；只有显式构造负零的受控路径（包括唯一值解码和 validated `Preserve`）才承诺浮点负零。
 

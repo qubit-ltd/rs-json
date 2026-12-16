@@ -528,10 +528,14 @@ Ok::<(), Box<dyn std::error::Error>>(())
 该选项只影响 validated 解码入口。typed `JsonDecoder` 解码、pretty 排版和 JCS 解码继续使用各自既有的准入顺序；
 内部共用 scanner 不会让它们自动采用 TokenFirst。
 
-字符串上限按引号内的源文本字节计量，转义写法也计入。上限设为 1 时，未闭合的 `"ab` 会在 EOF 报语法
-`UnexpectedEnd`：scanner 在检查下一个字节额度前先检查了 EOF。完整的 `"ab"` 则返回
-`JsonValidatedDecodeError::Limit`，其中 limit 是 `EncodedStringBytes`。未闭合的超额输入 `"abc` 也先返回该
-limit，因为超出上限的 `ab` 后还有一个字节可供检查，扫描尚未到达 EOF。首错因此取决于超额前缀之后是否还有字节。
+字符串上限按引号内的源文本字节计量，转义写法也计入。上限设为 1 时，未闭合的 `"abc` 在默认
+`Immediate` 策略下返回语法错误 `UnexpectedEnd`，因为 scanner 会先检查 EOF，再判断下一个字节是否超限。
+同一输入在 `TokenFirst` 策略下会先触发 `JsonValidatedDecodeError::Limit`，错误额度为 `EncodedStringBytes`。
+如果字符串已完整闭合但超过上限，例如 `"abc"`，两种策略都会返回 `EncodedStringBytes`。
+
+调用 `decode_unique_validated_input` 时，库会先读完并缓冲输入，再启动 validated 扫描。输入字节额度为 1、来源内容为
+`12` 时，来源中的两个字节都会被读取，但只对 `1` 计费并缓冲；随后方法返回输入预算错误。由于扫描尚未开始，数字策略回调
+不会执行。第二个字节是从来源消费的探测字节，不属于计费和缓冲的准入前缀，也无法放回来源。
 
 输入计费与值资源事务的提交边界不同：即使后续 validated 解码失败，已经读取的输入字节仍会计费；值资源只在完整文档
 成功后提交。数字策略回调是应用代码，语法错误或后续额度错误不会回滚回调副作用。

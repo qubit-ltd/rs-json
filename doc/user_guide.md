@@ -80,8 +80,9 @@ explicitly with `cargo test --locked --doc --features jcs -- --include-ignored`.
 The external-consumer fixture verifies the same examples without declaring a
 consumer-local feature:
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`.
-The serde_json feature matrix also tests this root crate, not a downstream
-fixture: it runs eight root-crate combinations of `jcs`,
+The locked serde_json feature matrix also tests this root crate, not a
+downstream fixture: `python3 .infra/ci/check-json-feature-matrix.py` runs eight
+root-crate combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order`, plus four
 first-party fuzz feature groups. The existing CI check
 `Feature matrix (serde-json-default)` covers all 12 groups: eight root-crate
@@ -642,14 +643,21 @@ decoding, pretty formatting, and JCS decoding keep their existing admission
 rules; choosing a shared scanner internally does not opt them into TokenFirst.
 
 The encoded-string limit counts source bytes inside the quotes, including
-escape spelling. With a maximum of one byte, an unclosed `"ab` reports a
-syntax `UnexpectedEnd` at EOF because the scanner checks for EOF before the
-next byte's limit decision. The complete `"ab"` reports the
-`JsonValidatedDecodeError::Limit` variant for `EncodedStringBytes` instead.
-The unclosed over-limit `"abc` reports that same limit first: after `"ab` has
-exceeded the maximum, the scanner sees the next available byte before it can
-reach EOF. This distinction makes the first error depend on whether the
-over-limit prefix has another byte to inspect.
+escape spelling. With a maximum of one byte, an unterminated `"abc` reports
+syntax `UnexpectedEnd` under the default `Immediate` policy, because it checks
+for EOF before checking the next byte against the limit. Under `TokenFirst`,
+the scanner checks the encoded-byte limit before it can reach EOF, so the same
+input reports `JsonValidatedDecodeError::Limit` for `EncodedStringBytes`. A
+complete oversized string such as `"abc"` reports `EncodedStringBytes` under
+both policies.
+
+For `decode_unique_validated_input`, the complete input is read and buffered
+before validated scanning begins. With an input-byte quota of 1 and source
+bytes `12`, both bytes are consumed from the source, but only `1` is charged
+and buffered. The method returns the input-budget error before scanning starts,
+so a numeric callback is never invoked. The second byte is a probe consumed
+from the source; it is outside the charged and buffered prefix and cannot be
+put back.
 
 Input accounting and value transactions have different commit boundaries.
 Input bytes already read remain charged when validated decoding later fails;

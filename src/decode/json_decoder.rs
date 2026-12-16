@@ -378,6 +378,14 @@ where
     /// Reads a byte input until its first zero-length read and applies a
     /// source-number policy during decoding.
     ///
+    /// This method reads and buffers the complete input before validated
+    /// scanning starts, so an input-budget failure prevents every number
+    /// callback. With an input-byte quota of 1 and source bytes `12`, both
+    /// bytes are consumed from `ByteInput`; only `1` is charged and buffered,
+    /// then the method returns the input-budget error without invoking the
+    /// callback. The extra byte is a source-consumed probe, not part of the
+    /// admitted prefix, and cannot be returned to the input.
+    ///
     /// Accepted input bytes remain charged if the callback or later validation
     /// fails; value charges commit only after the complete document succeeds.
     /// Callback side effects are not rolled back on failure, as documented for
