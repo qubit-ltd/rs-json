@@ -100,7 +100,7 @@ where
     ///
     /// # Type Parameters
     ///
-    /// * `V` - Visitor receiving admitted-node callbacks.
+    /// * `V` - Visitor receiving callbacks for visited nodes.
     ///
     /// # Parameters
     ///
