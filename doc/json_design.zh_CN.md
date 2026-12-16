@@ -219,7 +219,8 @@ JCS Value 构造复用共享 builder，没有独立固定容器上限；包含�
 项目维护时会将依赖更新到可用的最新版本。crate 通过稳定的迭代器接口消费 map 成员。
 
 `JsonValueEncoder` 使用同一个 RawValue 物化器，因此真正的 `serde_json::value::RawValue` payload 也遵循同一配置深度契约。
-`InvalidRawValue` 表示严格物化契约拒绝输入，可能涉及重复键、数字约束或深度，并非仅用于语法错误。
+配置深度超限通过 `JsonValueEncodeError::Budget` 和 `JsonResource::Depth` 报告。语法错误、数字范围错误以及重复键
+payload 仍返回 `InvalidRawValue`。
 
 有界事务投影入口会在复制或追加超出配置长度前，按 UTF-8 原文字节数限制每个 RawValue 或 Number 私有 payload。
 上限包含边界、按 payload 独立计算，不累计、不约束普通字符串，也不计量总内存；旧事务入口不受此上限影响。

@@ -278,10 +278,10 @@ but is not produced by the current builder. Unrelated syntax and budget errors k
 decode classification. Value accounting commits only after the complete
 document succeeds, while accepted input bytes remain charged after failure.
 The shared RawValue materializer used by `JsonValueEncoder` applies the same
-configured depth contract to genuine `serde_json::value::RawValue` payloads. Its
-`InvalidRawValue` error identifies rejection by the strict materialization
-contract, including duplicate keys, numeric constraints, or depth; it is not
-a syntax-only classification.
+configured depth contract to genuine `serde_json::value::RawValue` payloads.
+Configured depth rejection is reported as `JsonValueEncodeError::Budget` with
+`JsonResource::Depth`. Invalid syntax, numeric range, and duplicate-key
+payloads remain `InvalidRawValue` errors.
 
 The bounded transaction projection entry point limits each private RawValue or
 Number payload by its UTF-8 source-byte length before copying or appending past

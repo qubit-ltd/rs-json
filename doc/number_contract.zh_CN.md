@@ -134,8 +134,8 @@ JCS 与唯一键 `Value` 构造复用共享 builder，没有独立固定容器�
 控制深度准入。历史 `DepthLimit` 与 `JcsDecodeError::MaterializationDepthLimit` 原因/变体为源码兼容而保留；
 当前共享 builder 将配置深度拒绝报告为预算错误。`JsonValueEncoder` 投影真正的
 `serde_json::value::RawValue` 时也遵循同一配置深度契约。
-`JsonValueEncoder` 返回 `InvalidRawValue` 表示严格物化契约拒绝了输入，原因可能是重复键、数字约束或
-深度超限，也可能是语法错误。
+配置深度超限通过 `JsonValueEncodeError::Budget` 和 `JsonResource::Depth` 报告。语法错误、数字范围错误以及
+重复键 payload 仍返回 `InvalidRawValue`。
 
 ## Last-wins 值构造
 

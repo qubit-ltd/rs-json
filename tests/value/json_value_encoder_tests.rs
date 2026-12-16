@@ -1919,7 +1919,11 @@ mod migrated_projection {
         let mut budget = JsonValueBudget::new(JsonValueLimits::<JsonResource, usize>::builder().max_depth(2).build());
         let mut transaction = budget.transaction();
         let result = JsonValueEncoder::new().encode_in_transaction(&vec![raw], &mut transaction);
-        assert!(result.is_err());
+        assert!(matches!(
+            result,
+            Err(qubit_json::value::JsonValueEncodeError::Budget(error))
+                if error.resource() == &JsonResource::Depth
+        ));
     }
 
     #[test]
