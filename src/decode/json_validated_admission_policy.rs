@@ -10,9 +10,14 @@
 /// Selects how validated decoding admits JSON tokens before checking what
 /// follows them.
 ///
-/// `Immediate` preserves the existing admission order. `TokenFirst` is an
-/// opt-in policy for validating a complete token before reporting a following
-/// delimiter error.
+/// `Immediate` preserves the existing admission order. Both policies check
+/// the delimiter after boolean and null literals, but `Immediate` does so while
+/// parsing the literal and `TokenFirst` does so after admitting the complete
+/// literal. `TokenFirst` is an opt-in policy for validating a complete token
+/// before reporting a following delimiter error. For numbers, it validates
+/// the maximal numeric candidate before calling the number policy; `Immediate`
+/// may call the policy with a valid numeric prefix before reporting a trailing
+/// character.
 ///
 /// # Examples
 ///
@@ -60,9 +65,15 @@
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum JsonValidatedAdmissionPolicy {
-    /// Uses the existing immediate syntax-checking order.
+    /// Uses the existing immediate syntax-checking order. Boolean and null
+    /// literal delimiters are checked while parsing; a numeric policy callback
+    /// may run on a valid prefix before a trailing character is rejected.
     #[default]
     Immediate,
     /// Admits a complete token before validating its following delimiter.
+    /// Boolean and null literal delimiters are checked after the complete
+    /// literal is admitted. For numbers, the maximal numeric candidate is
+    /// validated before the number policy callback; an invalid candidate such
+    /// as `1-2` is rejected without calling the callback.
     TokenFirst,
 }

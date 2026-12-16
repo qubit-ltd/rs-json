@@ -631,16 +631,19 @@ match error {
 Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-For boolean and null literals, `TokenFirst` admits the complete literal before
-checking its delimiter: in `{"a":truex}`, it admits `true` and then fails at
-the object's separator. The same malformed literal is reported at the
+For boolean and null literals, both policies check the following delimiter;
+they differ in when that check happens. `Immediate` checks while parsing the
+literal, whereas `TokenFirst` admits the complete literal before checking its
+delimiter. Thus, in `{"a":truex}`, `TokenFirst` admits `true` and then fails
+at the object's separator. The same malformed literal is reported at the
 trailing input for root `truex` and at the array separator for `[truex]`.
-Numeric candidates follow separate rules. `TokenFirst` collects a
-complete candidate from `[0-9eE+.-]` and validates it first, so `1-2` is
-`InvalidNumber`; `1x` admits `1` and then fails at root trailing input or the
-enclosing container separator. Under `Immediate`, `1-2` can call the number
-policy with the valid prefix `1`, then rejects `-` with a `TrailingCharacters`
-reason and `TrailingInput` context.
+Numeric candidates follow separate rules. `TokenFirst` collects the maximal
+candidate from `[0-9eE+.-]` and validates it before calling the number policy,
+so `1-2` is rejected as `InvalidNumber` without a callback. By contrast,
+`Immediate` can call the policy with the valid prefix `1`, then reject `-` with
+a `TrailingCharacters` reason and `TrailingInput` context. For `1x`,
+`TokenFirst` admits `1` and then fails at root trailing input or the enclosing
+container separator.
 
 String content validation is separate from the encoded-byte limit. The limit
 counts source bytes inside the quotes, including escape spelling. `Immediate`

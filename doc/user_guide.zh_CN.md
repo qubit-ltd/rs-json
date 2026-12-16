@@ -521,10 +521,9 @@ match error {
 Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-对于布尔值和 null 字面量，`TokenFirst` 会先准入完整字面量，再检查分隔符：在 `{"a":truex}` 中，它会先准入 `true`，随后在对象分隔符处报错。
-根输入 `truex` 会在尾随输入处报错，数组 `[truex]` 则会在数组分隔符处报错。数字候选遵循另一套规则。`TokenFirst` 会按 `[0-9eE+.-]` 收集完整候选并先校验，因此 `1-2` 是 `InvalidNumber`；
-`1x` 则先准入 `1`，再由根文档的尾随输入检查或外层容器的分隔符检查拒绝 `x`。`Immediate` 处理 `1-2` 时，可能先将合法前缀 `1`
-交给数字策略回调，然后以 `TrailingCharacters` reason 和 `TrailingInput` context 拒绝 `-`。
+对于布尔值和 null 字面量，两种策略都会检查后续分隔符，区别在于检查时机：`Immediate` 在解析字面量时检查，`TokenFirst` 则先准入完整字面量再检查分隔符。因此，在 `{"a":truex}` 中，`TokenFirst` 会先准入 `true`，随后在对象分隔符处报错。
+根输入 `truex` 会在尾随输入处报错，数组 `[truex]` 则会在数组分隔符处报错。数字候选遵循另一套规则。`TokenFirst` 会按 `[0-9eE+.-]` 收集最长候选，并在调用数字策略回调前先校验；因此 `1-2` 会以 `InvalidNumber` 拒绝，且不会调用回调。相较之下，`Immediate` 处理 `1-2` 时，可能先将合法前缀 `1`
+交给数字策略回调，然后以 `TrailingCharacters` reason 和 `TrailingInput` context 拒绝 `-`。对于 `1x`，`TokenFirst` 会先准入 `1`，再由根文档的尾随输入检查或外层容器的分隔符检查拒绝 `x`。
 
 字符串内容校验与编码字节上限是两项独立检查。上限按引号内的源文本字节计量，转义写法也计入。`Immediate` 先校验并解码内容，
 成功消费闭合引号后再检查编码字节数。`TokenFirst` 则先扫描原始 token 并检查编码字节数，再校验和解码内容。因此，上限为 0、
