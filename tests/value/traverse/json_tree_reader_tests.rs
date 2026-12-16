@@ -235,6 +235,67 @@ fn test_process_budget_failure_stops_callbacks_and_rejects_commit() {
     assert_eq!(budget.used_nodes(), Some(0));
 }
 
+/// A depth-only limit admits a root at the boundary and rejects its child.
+#[test]
+fn test_depth_only_process_admits_boundary_and_rejects_child() {
+    let mut boundary_budget = JsonValueLimits::<JsonResource, usize>::builder()
+        .max_depth(1)
+        .build()
+        .budget();
+    let mut boundary_transaction = boundary_budget.transaction();
+    let mut boundary_visitor = RecordingVisitor { events: Vec::new() };
+    JsonTreeReader::new(&mut boundary_transaction)
+        .process(&json!([]), &mut boundary_visitor)
+        .expect("root at the depth boundary succeeds");
+    assert_eq!(boundary_visitor.events, ["enter:Root:1:[]", "leave:Root:1:[]"]);
+    assert_eq!(boundary_transaction.used_nodes(), None);
+
+    let mut child_budget = JsonValueLimits::<JsonResource, usize>::builder()
+        .max_depth(1)
+        .build()
+        .budget();
+    let mut child_transaction = child_budget.transaction();
+    let mut child_visitor = RecordingVisitor { events: Vec::new() };
+    let error = JsonTreeReader::new(&mut child_transaction)
+        .process(&json!([null]), &mut child_visitor)
+        .expect_err("child exceeds the depth-only limit");
+    assert!(matches!(error, JsonTreeProcessError::Budget(error) if error.resource() == &JsonResource::Depth));
+    assert_eq!(child_visitor.events, ["enter:Root:1:[null]"]);
+    assert_eq!(child_transaction.used_nodes(), None);
+}
+
+/// A depth-only account admits the boundary and poisons a rejected transaction.
+#[test]
+fn test_depth_only_account_admits_boundary_and_rejects_child() {
+    let mut boundary_budget = JsonValueLimits::<JsonResource, usize>::builder()
+        .max_depth(1)
+        .build()
+        .budget();
+    let mut boundary_transaction = boundary_budget.transaction();
+    JsonTreeReader::new(&mut boundary_transaction)
+        .account(&json!([]))
+        .expect("root at the depth boundary succeeds");
+    assert_eq!(boundary_transaction.used_nodes(), None);
+    boundary_transaction
+        .commit()
+        .expect("the boundary transaction commits");
+
+    let mut child_budget = JsonValueLimits::<JsonResource, usize>::builder()
+        .max_depth(1)
+        .build()
+        .budget();
+    let mut child_transaction = child_budget.transaction();
+    let error = JsonTreeReader::new(&mut child_transaction)
+        .account(&json!([null]))
+        .expect_err("child exceeds the depth-only limit");
+    assert_eq!(error.resource(), &JsonResource::Depth);
+    assert_eq!(child_transaction.used_nodes(), None);
+    let commit_error = child_transaction
+        .commit()
+        .expect_err("a rejected depth transaction cannot commit");
+    assert_eq!(commit_error.resource(), &JsonResource::Depth);
+}
+
 /// Verifies that the root context is explicitly represented.
 #[test]
 fn test_context_root_location_is_distinct() {
