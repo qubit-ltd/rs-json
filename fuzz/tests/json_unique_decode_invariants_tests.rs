@@ -18,9 +18,9 @@ use qubit_json::decode::JsonValidatedAdmissionPolicy;
 use qubit_json::decode::JsonValidatedDecodeOptions;
 use qubit_json::value::DuplicateKeyRejectingJsonValue;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_protected_decode_invariants;
-use qubit_json_fuzz::json_unique_decode_invariants::reference_number_events_match;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_unique_decode_invariants;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_validated_admission_invariants;
+use qubit_json_fuzz::json_unique_decode_invariants::reference_number_events_match;
 use serde::de::DeserializeSeed;
 
 #[test]
@@ -227,18 +227,22 @@ fn test_failed_seed_session_reuse() {
     );
 }
 
-
 #[test]
 fn test_number_reference_checks_duplicate_first_position_for_both_strategies() {
     let input = b"[1,1]";
-    for policy in [JsonValidatedAdmissionPolicy::Immediate, JsonValidatedAdmissionPolicy::TokenFirst] {
+    for policy in [
+        JsonValidatedAdmissionPolicy::Immediate,
+        JsonValidatedAdmissionPolicy::TokenFirst,
+    ] {
         let options = JsonValidatedDecodeOptions::builder().admission_policy(policy).build();
         let mut decoder = JsonDecoder::unlimited();
         let mut events = Vec::new();
-        decoder.decode_unique_validated_utf8(input, &options, |path, token| {
-            events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
-            Ok::<_, std::convert::Infallible>(JsonNumberPolicy::Preserve)
-        }).expect("both acceptance strategies accept [1,1]");
+        decoder
+            .decode_unique_validated_utf8(input, &options, |path, token| {
+                events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
+                Ok::<_, std::convert::Infallible>(JsonNumberPolicy::Preserve)
+            })
+            .expect("both acceptance strategies accept [1,1]");
         assert_eq!(events.iter().map(|event| event.2).collect::<Vec<_>>(), [1, 3]);
         assert!(reference_number_events_match(input, &events));
     }
@@ -249,19 +253,23 @@ fn test_number_reference_checks_duplicate_first_position_for_both_strategies() {
     assert!(!reference_number_events_match(input, &duplicate_first));
 }
 
-
 #[test]
 fn test_number_reference_restores_raw_value_protocol_key_path() {
     let input = br#"{"$serde_json::private::RawValue":1}"#;
     let options = JsonValidatedDecodeOptions::builder().build();
     let mut decoder = JsonDecoder::unlimited();
     let mut events = Vec::new();
-    decoder.decode_unique_validated_utf8(input, &options, |path, token| {
-        events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
-        Ok::<_, std::convert::Infallible>(JsonNumberPolicy::Preserve)
-    }).expect("the protocol-looking object key is a literal key");
+    decoder
+        .decode_unique_validated_utf8(input, &options, |path, token| {
+            events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
+            Ok::<_, std::convert::Infallible>(JsonNumberPolicy::Preserve)
+        })
+        .expect("the protocol-looking object key is a literal key");
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].0, [JsonPathSegment::Key("$serde_json::private::RawValue".to_owned())]);
+    assert_eq!(
+        events[0].0,
+        [JsonPathSegment::Key("$serde_json::private::RawValue".to_owned())]
+    );
     assert_eq!(events[0].1, "1");
     assert_eq!(events[0].2, 34);
     assert!(reference_number_events_match(input, &events));
