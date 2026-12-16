@@ -55,14 +55,10 @@ fn test_immediate_remains_the_default_and_keeps_its_first_error_order() {
     }
     let mut seen = Vec::new();
     let error = JsonDecoder::unlimited()
-        .decode_unique_validated_str(
-            "1-2",
-            &options(JsonValidatedAdmissionPolicy::Immediate),
-            |_, token| {
-                seen.push((token.raw().to_owned(), token.offset()));
-                Ok::<_, Infallible>(JsonNumberPolicy::Preserve)
-            },
-        )
+        .decode_unique_validated_str("1-2", &options(JsonValidatedAdmissionPolicy::Immediate), |_, token| {
+            seen.push((token.raw().to_owned(), token.offset()));
+            Ok::<_, Infallible>(JsonNumberPolicy::Preserve)
+        })
         .expect_err("malformed JSON must fail");
     assert_eq!(seen, [("1".to_owned(), 0)]);
     match error {
