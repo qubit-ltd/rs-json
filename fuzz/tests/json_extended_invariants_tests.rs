@@ -11,8 +11,10 @@ use qubit_json::decode::JsonDecodeErrorKind;
 use qubit_json::decode::JsonDecoder;
 use qubit_json::decode::JsonNumberPolicy;
 use qubit_json::decode::JsonValidatedDecodeOptions;
+use qubit_json::format::JsonPrettyErrorKind;
 use qubit_json::format::JsonPrettyOptions;
 use qubit_json::format::format_json_tokens;
+use qubit_json::format::write_json_tokens;
 use qubit_json_fuzz::json_encode_invariants::assert_json_encode_invariants;
 use qubit_json_fuzz::json_reference::parse_literal_value;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_protected_decode_invariants;
@@ -144,4 +146,15 @@ fn test_formatter_rejects_malformed_json_documents() {
             std::str::from_utf8(sample).unwrap_or("<invalid UTF-8>"),
         );
     }
+
+    let sample = b"1e+";
+    assert!(qubit_json_fuzz::json_syntax_reference::validate_json_syntax(sample).is_err());
+    let format_error = format_json_tokens(sample, &options, Some(131_072))
+        .expect_err("the syntax reference rejects the fixed exponent sample");
+    assert_eq!(format_error.kind(), JsonPrettyErrorKind::Syntax);
+    let mut writer = Vec::new();
+    let writer_error = write_json_tokens(&mut writer, sample, &options, Some(131_072))
+        .expect_err("the writer must reject the same malformed exponent");
+    assert_eq!(writer_error.kind(), JsonPrettyErrorKind::Syntax);
+    assert!(writer.is_empty(), "syntax rejection must not write a prefix");
 }

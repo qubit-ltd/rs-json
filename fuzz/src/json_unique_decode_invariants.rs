@@ -23,6 +23,7 @@ use qubit_json::decode::JsonPathSegment;
 use qubit_json::decode::JsonValidatedAdmissionPolicy;
 use qubit_json::decode::JsonValidatedDecodeError;
 use qubit_json::decode::JsonValidatedDecodeOptions;
+use qubit_json::format::JsonPrettyErrorKind;
 use qubit_json::format::JsonPrettyOptions;
 use qubit_json::format::format_json_tokens;
 use qubit_json::format::write_json_tokens;
@@ -652,7 +653,8 @@ fn assert_token_format_result(
     max_output: usize,
     result: Result<Vec<u8>, qubit_json::format::JsonPrettyError>,
 ) {
-    if validate_json_syntax(input).is_ok() {
+    let syntax_reference = validate_json_syntax(input);
+    if syntax_reference.is_ok() {
         assert!(
             result.is_ok(),
             "reference-accepted shallow JSON must format successfully",
@@ -660,8 +662,22 @@ fn assert_token_format_result(
     }
     let Ok(output) = result else {
         let mut writer = Vec::new();
-        assert!(write_json_tokens(&mut writer, input, options, Some(max_output)).is_err());
+        let writer_result = write_json_tokens(&mut writer, input, options, Some(max_output));
+        assert!(
+            writer_result.is_err(),
+            "formatter and writer must agree on failure; formatter error: {result:?}, writer result: {writer_result:?}",
+        );
         assert!(writer.is_empty(), "planning failures must not write a prefix");
+        if syntax_reference.is_err()
+            && input.len() <= 4096
+            && is_within_reference_domain(input)
+            && max_output >= 131_072
+        {
+            let format_error = result.expect_err("failed formatter result was preserved");
+            let writer_error = writer_result.expect_err("failed writer result was preserved");
+            assert_eq!(format_error.kind(), JsonPrettyErrorKind::Syntax);
+            assert_eq!(writer_error.kind(), JsonPrettyErrorKind::Syntax);
+        }
         return;
     };
     validate_json_syntax(input).expect("formatter accepted malformed source JSON");
