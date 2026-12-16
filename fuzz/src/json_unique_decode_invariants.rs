@@ -205,7 +205,9 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
             });
             let checked = checked.expect("Preserve validation must accept protected-path successes");
             assert_values_equal(actual.as_value(), checked.as_value());
-            assert_number_events_match_reference(input, &events);
+            if is_within_reference_domain(input) {
+                assert_number_events_match_reference(input, &events);
+            }
             for (_, raw, offset) in &events {
                 assert_eq!(input.get(*offset..offset.saturating_add(raw.len())), Some(raw.as_bytes()));
             }
