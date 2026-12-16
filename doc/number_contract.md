@@ -166,9 +166,10 @@ depth admission limit. Legacy `DepthLimit` and
 `JcsDecodeError::MaterializationDepthLimit` reasons/variants remain for source
 compatibility; the current shared builder reports configured depth rejection
 as a budget error. `JsonValueEncoder` uses the same configured builder contract
-when projecting a genuine `serde_json::value::RawValue`. A `JsonValueEncoder` `InvalidRawValue` error
-denotes rejection by the strict materialization contract, which can include
-duplicate keys, numeric constraints, or depth as well as invalid syntax.
+when projecting a genuine `serde_json::value::RawValue`. Configured depth
+rejection is reported as `JsonValueEncodeError::Budget` with
+`JsonResource::Depth`. Invalid syntax, numeric range, and duplicate-key
+payloads remain `InvalidRawValue` errors.
 
 ## Last-wins value construction
 
