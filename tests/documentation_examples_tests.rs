@@ -216,11 +216,11 @@ fn test_markdown_scanner_does_not_open_indented_fence_outside_rust() {
 
 #[test]
 fn test_markdown_scanner_keeps_indented_fence_marker_inside_rust_body() {
-    let markdown = "```rust\n    ````text\n# let value = 1;\n```\n";
+    let markdown = "```rust\n    ````\n# let value = 1;\n```\n";
     let blocks = rust_blocks(markdown, "fixture.md").blocks;
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].fence_line, 1);
-    assert_eq!(blocks[0].body, "    ````text\n# let value = 1;\n");
+    assert_eq!(blocks[0].body, "    ````\n# let value = 1;\n");
 
     let errors = inspect_document("fixture.md", markdown);
     assert_eq!(errors.len(), 1, "{errors:?}");
