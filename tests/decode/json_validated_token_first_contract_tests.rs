@@ -53,7 +53,19 @@ fn test_immediate_remains_the_default_and_keeps_its_first_error_order() {
         }
         other => panic!("unexpected error: {other:?}"),
     }
-    match decode_error("1-2", JsonValidatedAdmissionPolicy::Immediate) {
+    let mut seen = Vec::new();
+    let error = JsonDecoder::unlimited()
+        .decode_unique_validated_str(
+            "1-2",
+            &options(JsonValidatedAdmissionPolicy::Immediate),
+            |_, token| {
+                seen.push((token.raw().to_owned(), token.offset()));
+                Ok::<_, Infallible>(JsonNumberPolicy::Preserve)
+            },
+        )
+        .expect_err("malformed JSON must fail");
+    assert_eq!(seen, [("1".to_owned(), 0)]);
+    match error {
         JsonValidatedDecodeError::Decode { error, context } => {
             assert_eq!(context, Some(Context::TrailingInput));
             assert_eq!(
