@@ -631,23 +631,29 @@ match error {
 Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`TokenFirst` remains strict JSON. It validates a number's complete candidate
-from `[0-9eE+.-]` before a delimiter error: `1-2` is an invalid number, while
-`1x` admits `1` and then fails at root trailing input or the enclosing
-container separator. Under the default `Immediate` policy, `1-2` instead calls
-the number policy for the valid prefix `1`, then returns `TrailingInput` at
-`-`. This numeric example is separate from the `truex` boolean example above:
-the latter demonstrates delimiter handling after a complete boolean token.
-For strings, `TokenFirst` checks the encoded-byte limit progressively while
-scanning; `Immediate` checks the encoded length only after successfully
-consuming the closing quote. Both then validate and decode the contents.
+For boolean and null literals, `TokenFirst` admits the complete literal before
+checking its delimiter: `truex` admits `true` and then fails at the object
+separator. Numeric candidates follow separate rules. `TokenFirst` collects a
+complete candidate from `[0-9eE+.-]` and validates it first, so `1-2` is
+`InvalidNumber`; `1x` admits `1` and then fails at root trailing input or the
+enclosing container separator. Under `Immediate`, `1-2` can call the number
+policy with the valid prefix `1`, then rejects `-` with a `TrailingCharacters`
+reason and `TrailingInput` context.
+
+String content validation is separate from the encoded-byte limit. The limit
+counts source bytes inside the quotes, including escape spelling. `Immediate`
+validates and decodes the content first, then checks encoded bytes after
+successfully consuming the closing quote. `TokenFirst` scans the raw token and
+checks encoded bytes first, before validating and decoding its content. Thus,
+with a zero-byte limit and a validly closed source string `"\q"`, `Immediate`
+reports `InvalidEscape`, while `TokenFirst` reports
+`JsonValidatedDecodeError::Limit` for `EncodedStringBytes`.
 
 This option is specific to the validated decode APIs. Typed `JsonDecoder`
 decoding, pretty formatting, and JCS decoding keep their existing admission
 rules; choosing a shared scanner internally does not opt them into TokenFirst.
 
-The encoded-string limit counts source bytes inside the quotes, including
-escape spelling. With a maximum of one byte, the unterminated `"ab` reports
+With a maximum of one byte, the unterminated `"ab` reports
 syntax `UnexpectedEnd` under both policies: `Immediate` has not yet consumed a
 closing quote at which to check the completed length, and `TokenFirst` reaches
 EOF before the limit takes precedence. For the longer unterminated `"abc`,

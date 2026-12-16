@@ -521,16 +521,20 @@ match error {
 Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`TokenFirst` 仍然只接受合法 JSON。它会先按 `[0-9eE+.-]` 收集完整数字候选再验证，因此 `1-2` 属于非法数字；
-`1x` 则先准入 `1`，再由根文档的尾随输入检查或外层容器的分隔符检查拒绝 `x`。对于字符串，它先按转义规则
-渐进检查编码字节上限，再验证和解码字符串内容。默认的 `Immediate` 策略处理 `1-2` 时，则会先为合法前缀 `1`
-调用数字策略回调，然后在 `-` 处返回 `TrailingInput`。这个数字示例与上文的 `truex` 布尔值示例相互独立；后者说明
-完整布尔 token 后的分隔符检查。`Immediate` 只会在成功消费闭合引号后检查字符串编码长度。
+对于布尔值和 null 字面量，`TokenFirst` 会先准入完整字面量，再检查分隔符：`truex` 会先准入 `true`，随后在对象分隔符处报错。
+数字候选遵循另一套规则。`TokenFirst` 会按 `[0-9eE+.-]` 收集完整候选并先校验，因此 `1-2` 是 `InvalidNumber`；
+`1x` 则先准入 `1`，再由根文档的尾随输入检查或外层容器的分隔符检查拒绝 `x`。`Immediate` 处理 `1-2` 时，可能先将合法前缀 `1`
+交给数字策略回调，然后以 `TrailingCharacters` reason 和 `TrailingInput` context 拒绝 `-`。
+
+字符串内容校验与编码字节上限是两项独立检查。上限按引号内的源文本字节计量，转义写法也计入。`Immediate` 先校验并解码内容，
+成功消费闭合引号后再检查编码字节数。`TokenFirst` 则先扫描原始 token 并检查编码字节数，再校验和解码内容。因此，上限为 0、
+来源字符串 `"\q"` 已正确闭合时，`Immediate` 返回 `InvalidEscape`，而 `TokenFirst` 返回额度为 `EncodedStringBytes` 的
+`JsonValidatedDecodeError::Limit`。
 
 该选项只影响 validated 解码入口。typed `JsonDecoder` 解码、pretty 排版和 JCS 解码继续使用各自既有的准入顺序；
 内部共用 scanner 不会让它们自动采用 TokenFirst。
 
-字符串上限按引号内的源文本字节计量，转义写法也计入。上限设为 1 时，未闭合的 `"ab` 在两种策略下都会返回语法错误
+上限设为 1 时，未闭合的 `"ab` 在两种策略下都会返回语法错误
 `UnexpectedEnd`：`Immediate` 尚未消费闭合引号，因此还未检查完整字符串长度；`TokenFirst` 则先到达 EOF，EOF 错误优先于上限。
 对于更长的未闭合字符串 `"abc`，`Immediate` 仍返回 `UnexpectedEnd`，而 `TokenFirst` 在渐进扫描时返回额度为
 `EncodedStringBytes` 的 `JsonValidatedDecodeError::Limit`。已闭合但超限的字符串 `"abc"` 在两种策略下都会返回
