@@ -205,8 +205,7 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
             });
             let checked = checked.expect("Preserve validation must accept protected-path successes");
             assert_eq!(
-                actual,
-                checked,
+                actual, checked,
                 "admission policies must preserve the complete protected value"
             );
             if is_within_reference_domain(input) {
