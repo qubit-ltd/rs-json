@@ -634,22 +634,28 @@ Ok::<(), Box<dyn std::error::Error>>(())
 `TokenFirst` remains strict JSON. It validates a number's complete candidate
 from `[0-9eE+.-]` before a delimiter error: `1-2` is an invalid number, while
 `1x` admits `1` and then fails at root trailing input or the enclosing
-container separator. For strings, it first finds the escape-aware closing
-quote and checks the encoded-byte limit, then validates and decodes the
-contents.
+container separator. Under the default `Immediate` policy, `1-2` instead calls
+the number policy for the valid prefix `1`, then returns `TrailingInput` at
+`-`. This numeric example is separate from the `truex` boolean example above:
+the latter demonstrates delimiter handling after a complete boolean token.
+For strings, `TokenFirst` checks the encoded-byte limit progressively while
+scanning; `Immediate` checks the encoded length only after successfully
+consuming the closing quote. Both then validate and decode the contents.
 
 This option is specific to the validated decode APIs. Typed `JsonDecoder`
 decoding, pretty formatting, and JCS decoding keep their existing admission
 rules; choosing a shared scanner internally does not opt them into TokenFirst.
 
 The encoded-string limit counts source bytes inside the quotes, including
-escape spelling. With a maximum of one byte, an unterminated `"abc` reports
-syntax `UnexpectedEnd` under the default `Immediate` policy, because it checks
-for EOF before checking the next byte against the limit. Under `TokenFirst`,
-the scanner checks the encoded-byte limit before it can reach EOF, so the same
-input reports `JsonValidatedDecodeError::Limit` for `EncodedStringBytes`. A
-complete oversized string such as `"abc"` reports `EncodedStringBytes` under
-both policies.
+escape spelling. With a maximum of one byte, the unterminated `"ab` reports
+syntax `UnexpectedEnd` under both policies: `Immediate` has not yet consumed a
+closing quote at which to check the completed length, and `TokenFirst` reaches
+EOF before the limit takes precedence. For the longer unterminated `"abc`,
+`Immediate` still reports `UnexpectedEnd`, while `TokenFirst` reports
+`JsonValidatedDecodeError::Limit` for `EncodedStringBytes` as it scans
+progressively. A closed oversized string such as `"abc"` reports
+`EncodedStringBytes` under both policies; `Immediate` checks after consuming
+the closing quote.
 
 For `decode_unique_validated_input`, the complete input is read and buffered
 before validated scanning begins. With an input-byte quota of 1 and source

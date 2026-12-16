@@ -523,15 +523,18 @@ Ok::<(), Box<dyn std::error::Error>>(())
 
 `TokenFirst` 仍然只接受合法 JSON。它会先按 `[0-9eE+.-]` 收集完整数字候选再验证，因此 `1-2` 属于非法数字；
 `1x` 则先准入 `1`，再由根文档的尾随输入检查或外层容器的分隔符检查拒绝 `x`。对于字符串，它先按转义规则
-找到闭合引号并检查编码字节上限，再验证和解码字符串内容。
+渐进检查编码字节上限，再验证和解码字符串内容。默认的 `Immediate` 策略处理 `1-2` 时，则会先为合法前缀 `1`
+调用数字策略回调，然后在 `-` 处返回 `TrailingInput`。这个数字示例与上文的 `truex` 布尔值示例相互独立；后者说明
+完整布尔 token 后的分隔符检查。`Immediate` 只会在成功消费闭合引号后检查字符串编码长度。
 
 该选项只影响 validated 解码入口。typed `JsonDecoder` 解码、pretty 排版和 JCS 解码继续使用各自既有的准入顺序；
 内部共用 scanner 不会让它们自动采用 TokenFirst。
 
-字符串上限按引号内的源文本字节计量，转义写法也计入。上限设为 1 时，未闭合的 `"abc` 在默认
-`Immediate` 策略下返回语法错误 `UnexpectedEnd`，因为 scanner 会先检查 EOF，再判断下一个字节是否超限。
-同一输入在 `TokenFirst` 策略下会先触发 `JsonValidatedDecodeError::Limit`，错误额度为 `EncodedStringBytes`。
-如果字符串已完整闭合但超过上限，例如 `"abc"`，两种策略都会返回 `EncodedStringBytes`。
+字符串上限按引号内的源文本字节计量，转义写法也计入。上限设为 1 时，未闭合的 `"ab` 在两种策略下都会返回语法错误
+`UnexpectedEnd`：`Immediate` 尚未消费闭合引号，因此还未检查完整字符串长度；`TokenFirst` 则先到达 EOF，EOF 错误优先于上限。
+对于更长的未闭合字符串 `"abc`，`Immediate` 仍返回 `UnexpectedEnd`，而 `TokenFirst` 在渐进扫描时返回额度为
+`EncodedStringBytes` 的 `JsonValidatedDecodeError::Limit`。已闭合但超限的字符串 `"abc"` 在两种策略下都会返回
+`EncodedStringBytes`；`Immediate` 在消费闭合引号后检查长度。
 
 调用 `decode_unique_validated_input` 时，库会先读完并缓冲输入，再启动 validated 扫描。输入字节额度为 1、来源内容为
 `12` 时，来源中的两个字节都会被读取，但只对 `1` 计费并缓冲；随后方法返回输入预算错误。由于扫描尚未开始，数字策略回调
