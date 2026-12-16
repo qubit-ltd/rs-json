@@ -43,38 +43,68 @@ struct RustScan {
     errors: Vec<String>,
 }
 
+#[derive(Debug)]
+struct Fence {
+    marker: char,
+    length: usize,
+    line: usize,
+    collecting_rust: bool,
+    ignored: bool,
+    body: String,
+}
+
 fn rust_blocks(markdown: &str, document: &str) -> RustScan {
     let mut blocks = Vec::new();
     let mut errors = Vec::new();
-    let mut active: Option<(usize, bool, String)> = None;
+    let mut active: Option<Fence> = None;
 
     for (index, line) in markdown.lines().enumerate() {
         let trimmed = line.trim_start();
-        if let Some((start_line, ignored, body)) = active.as_mut() {
-            if trimmed.starts_with("```") {
-                blocks.push(RustBlock {
-                    fence_line: *start_line,
-                    ignored: *ignored,
-                    body: take(body),
-                });
+        if let Some(fence) = active.as_mut() {
+            let marker_length = trimmed.chars().take_while(|ch| *ch == fence.marker).count();
+            let trailing = &trimmed[marker_length..];
+            if marker_length >= fence.length && trailing.chars().all(char::is_whitespace) {
+                if fence.collecting_rust {
+                    blocks.push(RustBlock {
+                        fence_line: fence.line,
+                        ignored: fence.ignored,
+                        body: take(&mut fence.body),
+                    });
+                }
                 active = None;
-            } else {
-                body.push_str(line);
-                body.push('\n');
+            } else if fence.collecting_rust {
+                fence.body.push_str(line);
+                fence.body.push('\n');
             }
-        } else if let Some(info) = trimmed.strip_prefix("```") {
+        } else {
+            let marker = trimmed.chars().next();
+            let Some(marker @ ('`' | '~')) = marker else {
+                continue;
+            };
+            let length = trimmed.chars().take_while(|ch| *ch == marker).count();
+            if length < 3 {
+                continue;
+            }
+            let info = &trimmed[marker.len_utf8() * length..];
             let language = info.trim();
-            if language == "rust" || language.starts_with("rust,") {
-                active = Some((
-                    index + 1,
-                    language.split(',').any(|part| part == "ignore"),
-                    String::new(),
-                ));
-            }
+            let collecting_rust = language == "rust" || language.starts_with("rust,");
+            active = Some(Fence {
+                marker,
+                length,
+                line: index + 1,
+                collecting_rust,
+                ignored: collecting_rust && language.split(',').any(|part| part == "ignore"),
+                body: String::new(),
+            });
         }
     }
 
-    if let Some((fence_line, _, _)) = active {
+    if let Some(Fence {
+        line: fence_line,
+        collecting_rust: true,
+        ..
+    }) = active
+    {
         errors.push(format!(
             "{document}: Rust fence opened at line {fence_line} is not closed"
         ));
@@ -139,6 +169,20 @@ fn test_published_markdown_rust_fences_are_copyable_and_jcs_is_explicit() {
 fn test_markdown_scanner_checks_only_rust_fences_and_recognizes_attributes() {
     let markdown = "# title\n\n```text\n# comment\n```\n\n```rust\n#[derive(Debug)]\nfn main() {}\n```\n";
     assert!(inspect_document("fixture.md", markdown).is_empty());
+}
+
+#[test]
+fn test_markdown_scanner_ignores_rust_looking_text_inside_longer_fence() {
+    let markdown = "````text\n```rust\n# hidden text\nuse qubit_json::Jcs;\n```\n````\n```rust\n# let value = 1;\nuse qubit_json::Jcs;\n```\n";
+    let blocks = rust_blocks(markdown, "fixture.md").blocks;
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].fence_line, 7);
+    assert_eq!(blocks[0].body, "# let value = 1;\nuse qubit_json::Jcs;\n");
+
+    let errors = inspect_document("fixture.md", markdown);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].contains("rustdoc hidden line"), "{errors:?}");
+    assert!(errors[1].contains("must use rust,ignore"), "{errors:?}");
 }
 
 #[test]
