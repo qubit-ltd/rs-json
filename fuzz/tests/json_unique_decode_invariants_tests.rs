@@ -248,3 +248,21 @@ fn test_number_reference_checks_duplicate_first_position_for_both_strategies() {
     ];
     assert!(!reference_number_events_match(input, &duplicate_first));
 }
+
+
+#[test]
+fn test_number_reference_restores_raw_value_protocol_key_path() {
+    let input = br#"{"$serde_json::private::RawValue":1}"#;
+    let options = JsonValidatedDecodeOptions::builder().build();
+    let mut decoder = JsonDecoder::unlimited();
+    let mut events = Vec::new();
+    decoder.decode_unique_validated_utf8(input, &options, |path, token| {
+        events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
+        Ok::<_, std::convert::Infallible>(JsonNumberPolicy::Preserve)
+    }).expect("the protocol-looking object key is a literal key");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, [JsonPathSegment::Key("$serde_json::private::RawValue".to_owned())]);
+    assert_eq!(events[0].1, "1");
+    assert_eq!(events[0].2, 34);
+    assert!(reference_number_events_match(input, &events));
+}
