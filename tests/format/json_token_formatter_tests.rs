@@ -64,6 +64,43 @@ fn test_indentation_size_overflow_is_a_capacity_error() {
 }
 
 #[test]
+fn test_finite_limit_keeps_syntax_precedence_with_maximum_indent_width() {
+    let options = JsonPrettyOptions::builder()
+        .indent_width(usize::MAX)
+        .build()
+        .expect("valid options");
+
+    let error = format_json_tokens(b"[0]x", &options, Some(0))
+        .expect_err("invalid trailing input must remain a syntax error");
+    assert_eq!(error.kind(), JsonPrettyErrorKind::Syntax);
+
+    let mut output = Vec::new();
+    let error = write_json_tokens(&mut output, b"[0]x", &options, Some(0))
+        .expect_err("invalid trailing input must remain a syntax error");
+    assert_eq!(error.kind(), JsonPrettyErrorKind::Syntax);
+    assert!(output.is_empty(), "planning failure must leave output untouched");
+
+    assert_eq!(
+        format_json_tokens(b"[0]", &options, Some(0))
+            .expect_err("valid output must exceed the finite limit")
+            .kind(),
+        JsonPrettyErrorKind::OutputLimit
+    );
+    let mut output = Vec::new();
+    let error = write_json_tokens(&mut output, b"[0]", &options, Some(0))
+        .expect_err("valid output must exceed the finite limit");
+    assert_eq!(error.kind(), JsonPrettyErrorKind::OutputLimit);
+    assert!(output.is_empty(), "limit failure must leave output untouched");
+
+    assert_eq!(
+        format_json_tokens(b"[[0]]", &options, Some(0))
+            .expect_err("finite indentation overflow must become an output limit")
+            .kind(),
+        JsonPrettyErrorKind::OutputLimit
+    );
+}
+
+#[test]
 fn test_token_format_preserves_source_tokens_and_requested_whitespace() {
     let options = JsonPrettyOptions::builder()
         .indent_width(2)
