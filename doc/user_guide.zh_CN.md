@@ -491,10 +491,13 @@ Ok::<(), Box<dyn std::error::Error>>(())
 
 若之后发生语法错误，策略回调已产生的应用副作用不会回滚。
 
-validated 解码默认使用 `JsonValidatedAdmissionPolicy::Immediate`，首错顺序与既有行为一致。只有在希望先准入
-完整 token、再检查后续分隔符时，才在 `JsonValidatedDecodeOptions` builder 中显式选择
-`JsonValidatedAdmissionPolicy::TokenFirst`。例如输入 `{"a":truex}` 会先准入完整的 `true`，随后在对象分隔符处
-发现 `x`；错误上下文是 `JsonDecodeContext::ObjectSeparator`：
+validated 解码默认使用 `JsonValidatedAdmissionPolicy::Immediate`，首错顺序与既有行为一致。这里 Immediate 与
+TokenFirst 的分隔符检查时机区别适用于布尔值和 null 字面量。对于通过校验的数字，两种策略都会延后检查分隔符；
+`TokenFirst` 会先校验最长数字候选，再调用数字策略回调，而 `Immediate` 可能先将合法数字前缀传给回调。
+如果应用希望先准入完整的布尔值或 null 字面量，再检查后续分隔符，可在
+`JsonValidatedDecodeOptions` builder 中选择 `JsonValidatedAdmissionPolicy::TokenFirst`。例如输入
+`{"a":truex}` 会先准入完整的 `true` 字面量，随后在对象分隔符处发现 `x`；错误上下文是
+`JsonDecodeContext::ObjectSeparator`：
 
 ```rust
 use qubit_json::decode::{

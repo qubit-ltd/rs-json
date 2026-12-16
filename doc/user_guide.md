@@ -597,13 +597,17 @@ calls. Policy callback effects are application effects: a later syntax error
 does not undo them.
 
 Validated decoding defaults to `JsonValidatedAdmissionPolicy::Immediate`,
-which preserves the existing first-error order. Call
-`JsonValidatedDecodeOptions::builder().admission_policy(
-JsonValidatedAdmissionPolicy::TokenFirst)` only when the application wants a
-complete token admitted before checking its following delimiter. For example,
-with TokenFirst, `{"a":truex}` admits the complete `true` token and then
-reports the `x` at the object's separator, exposed as
-`JsonDecodeContext::ObjectSeparator`:
+which preserves the existing first-error order. This immediate-versus-token-
+first delimiter timing distinction applies to boolean and null literals. For
+validated numbers, both policies defer delimiter checking; `TokenFirst`
+validates the maximal numeric candidate before invoking the number callback,
+while `Immediate` can invoke it first with a valid numeric prefix. Select
+`JsonValidatedAdmissionPolicy::TokenFirst` with
+`JsonValidatedDecodeOptions::builder().admission_policy(...)` when the
+application wants the complete boolean or null literal admitted before its
+following delimiter is checked. For example, with TokenFirst,
+`{"a":truex}` admits the complete `true` literal and then reports the `x` at
+the object's separator, exposed as `JsonDecodeContext::ObjectSeparator`:
 
 ```rust
 use qubit_json::decode::{
