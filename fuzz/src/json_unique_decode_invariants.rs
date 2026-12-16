@@ -209,7 +209,10 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
                 assert_number_events_match_reference(input, &events);
             }
             for (_, raw, offset) in &events {
-                assert_eq!(input.get(*offset..offset.saturating_add(raw.len())), Some(raw.as_bytes()));
+                assert_eq!(
+                    input.get(*offset..offset.saturating_add(raw.len())),
+                    Some(raw.as_bytes())
+                );
             }
             if input == br#"[1,{"x":2},3]"# {
                 assert_eq!(
@@ -299,7 +302,8 @@ pub fn reference_number_events_match(input: &[u8], events: &[(Vec<JsonPathSegmen
     compare_number_events(input, events, &scan_reference_numbers(input)).is_ok()
 }
 
-/// Returns a diagnostic when number callback events do not match the source reference.
+/// Returns a diagnostic when number callback events do not match the source
+/// reference.
 pub fn reference_number_events_error(input: &[u8], events: &[(Vec<JsonPathSegment>, String, usize)]) -> Option<String> {
     compare_number_events(input, events, &scan_reference_numbers(input)).err()
 }

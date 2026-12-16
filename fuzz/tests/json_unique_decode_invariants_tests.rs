@@ -280,10 +280,7 @@ fn test_number_reference_checks_repeated_values_at_distinct_source_offsets() {
                 Ok::<_, std::convert::Infallible>(JsonNumberPolicy::Preserve)
             })
             .expect("both admission policies accept repeated numeric values");
-        assert_eq!(
-            events.iter().map(|event| event.2).collect::<Vec<_>>(),
-            [1, 3, 5]
-        );
+        assert_eq!(events.iter().map(|event| event.2).collect::<Vec<_>>(), [1, 3, 5]);
         assert!(reference_number_events_match(input, &events));
     }
 }
