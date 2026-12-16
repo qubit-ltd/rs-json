@@ -95,52 +95,51 @@ class JsonFeatureMatrixTests(unittest.TestCase):
         self.assertEqual(config.count(".infra/ci/check-json-feature-matrix.py"), 1)
         tasks = next(line for line in config.splitlines() if line.startswith("tasks ="))
         self.assertNotIn('"feature-matrix"', tasks)
-        self.assertEqual(entrypoint.count("check-json-feature-matrix.py"), 1)
-        gate_start = entrypoint.index(
-            'if [[ "${RUNNER_ENVIRONMENT:-}"',
-            entrypoint.index("unset _RS_INFRA_CI_CHECK_LOCK_WRAPPED"),
-        )
-        gate_end = entrypoint.index("\nfi", gate_start)
-        gate = entrypoint[gate_start:gate_end]
-        self.assertIn('"${RUNNER_ENVIRONMENT:-}" != "github-hosted"', gate)
-        self.assertIn("$# -eq 0", gate)
-        self.assertIn('python3 "$project_root/.infra/ci/check-json-feature-matrix.py"', gate)
-        self.assertIn('exec "$project_root/.infra/bootstrap.sh" .infra/bin/ci-check.sh "$@"', entrypoint)
 
         with tempfile.TemporaryDirectory() as temporary:
             project = Path(temporary)
             infra = project / ".infra"
             (infra / "bin").mkdir(parents=True)
             (infra / "ci").mkdir()
+            matrix_script = infra / "ci/check-json-feature-matrix.py"
+            matrix_script.write_text("# temporary matrix entrypoint\n")
             local_entrypoint = infra / "bin/ci-check.sh"
             local_entrypoint.write_text(entrypoint)
             local_entrypoint.chmod(0o755)
             bootstrap = infra / "bootstrap.sh"
-            bootstrap.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$BOOTSTRAP_LOG"\n')
-            bootstrap.chmod(0o755)
 
             fake_bin = project / "bin"
             fake_bin.mkdir()
             fake_python = fake_bin / "python3"
-            fake_python.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$MATRIX_LOG"\n')
+            fake_python.write_text(
+                '#!/bin/sh\nprintf "matrix|%s|%s|%s\\n" "$0" "$1" "${2-}" >> "$CALL_LOG"\n'
+            )
             fake_python.chmod(0o755)
-            matrix_log = project / "matrix.log"
-            bootstrap_log = project / "bootstrap.log"
+            call_log = project / "calls.log"
             environment = dict(os.environ)
+            environment.pop("RUNNER_ENVIRONMENT", None)
+            environment.pop("_RS_INFRA_CI_CHECK_LOCK_WRAPPED", None)
             environment.update(
                 {
                     "PATH": f"{fake_bin}:{os.environ['PATH']}",
-                    "MATRIX_LOG": str(matrix_log),
-                    "BOOTSTRAP_LOG": str(bootstrap_log),
+                    "CALL_LOG": str(call_log),
                 }
             )
+            # The temporary Python and bootstrap stubs share one log so order is observable.
+            bootstrap.write_text(
+                '#!/bin/sh\nprintf "bootstrap|%s|%s\\n" "$0" "$*" >> "$CALL_LOG"\n'
+            )
+            bootstrap.chmod(0o755)
 
             subprocess.run(
                 ["bash", str(local_entrypoint)], cwd=project, env=environment, check=True
             )
             self.assertEqual(
-                matrix_log.read_text().splitlines(),
-                [f"{project / '.infra/ci/check-json-feature-matrix.py'}"],
+                call_log.read_text().splitlines(),
+                [
+                    f"matrix|{fake_python}|{matrix_script}|",
+                    f"bootstrap|{bootstrap}|.infra/bin/ci-check.sh",
+                ],
             )
             subprocess.run(
                 ["bash", str(local_entrypoint), "--only=verify"],
@@ -155,13 +154,18 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 env=hosted_environment,
                 check=True,
             )
-            self.assertEqual(len(matrix_log.read_text().splitlines()), 1)
+            matrix_script.unlink()
+            subprocess.run(
+                ["bash", str(local_entrypoint)], cwd=project, env=environment, check=True
+            )
             self.assertEqual(
-                bootstrap_log.read_text().splitlines(),
+                call_log.read_text().splitlines(),
                 [
-                    ".infra/bin/ci-check.sh",
-                    ".infra/bin/ci-check.sh --only=verify",
-                    ".infra/bin/ci-check.sh",
+                    f"matrix|{fake_python}|{matrix_script}|",
+                    f"bootstrap|{bootstrap}|.infra/bin/ci-check.sh",
+                    f"bootstrap|{bootstrap}|.infra/bin/ci-check.sh --only=verify",
+                    f"bootstrap|{bootstrap}|.infra/bin/ci-check.sh",
+                    f"bootstrap|{bootstrap}|.infra/bin/ci-check.sh",
                 ],
             )
 
