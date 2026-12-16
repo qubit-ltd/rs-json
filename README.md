@@ -305,7 +305,14 @@ finite fallback and JCS binary64 contracts are described in the
 
 For JCS, `Budget` identifies value or output limits, while `WorkingMemory`
 identifies the separate auxiliary-capacity limit configured with
-`JcsEncoder::with_limits(limits, max_working_bytes)`.
+`JcsEncoder::with_limits(limits, max_working_bytes)`. For both
+`write_buffered` and `write_incremental`, `max_working_bytes` bounds only the
+renderer traversal stack and active object member tables. When value limits
+are enabled, the preceding `JsonTreeReader::account` admission traversal uses
+an independent stack outside this bound; configure `max_depth` to bound its
+depth, and `max_nodes` to bound the admitted tree size. This capacity limit
+does not include the input `Value`, allocator metadata, or output buffer
+capacity, and is not an exact heap ceiling.
 
 ## Explicit boundaries
 
@@ -368,12 +375,13 @@ identifies the separate auxiliary-capacity limit configured with
   bytes accepted by an external destination before a later write or flush
   failure. Incremental mode writes directly and flushes on success; value
   accounting is committed only after the complete operation succeeds.
-  `max_working_bytes` bounds auxiliary traversal and object-sorting capacity,
-  not the input `Value`, allocator metadata, or output buffer capacity.
-Value admission runs before rendering, and its traversal stack is outside this
-working-memory limit. When that traversal needs a depth bound, configure
-`max_depth` alongside `max_nodes`; the working-memory setting describes
-renderer collection capacity, not an exact heap ceiling.
+  For both write paths, `max_working_bytes` bounds only the renderer traversal
+  stack and active object member tables. When value limits are enabled, the
+  preceding `JsonTreeReader::account` admission traversal uses an independent
+  stack outside this bound; configure `max_depth` to bound its depth and
+  `max_nodes` to bound the admitted tree size. The working-memory capacity
+  excludes the input `Value`, allocator metadata, and output buffer capacity,
+  and is not an exact heap ceiling.
 - Diagnostics are redacted by default. Configure a strict decoder with
   `JsonDecoder::with_diagnostic_policy`, or a normalizing decoder through its
   normalization policy. Redacted errors retain only stable classifications and
