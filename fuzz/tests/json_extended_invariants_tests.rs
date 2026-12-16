@@ -103,6 +103,14 @@ fn test_formatter_accepts_reference_valid_matrix() {
         assert!(parse_literal_value(sample).is_ok());
         assert_token_format_invariants(sample);
     }
+
+    let string_with_delimiters = format!("\"{}\"", "[".repeat(64));
+    let sibling_arrays = format!("[{}]", std::iter::repeat_n("[]", 64).collect::<Vec<_>>().join(","));
+    for sample in [&string_with_delimiters, &sibling_arrays] {
+        assert!(qubit_json_fuzz::json_syntax_reference::validate_json_syntax(sample.as_bytes()).is_ok());
+        assert_token_format_invariants(sample.as_bytes());
+    }
+    assert_token_format_invariants(b"[1,");
 }
 
 #[test]
