@@ -94,9 +94,13 @@ where
     }
 
     /// Processes every node in depth-first order without Rust recursion.
-    /// With finite limits, each node is admitted and its measured use staged
-    /// before its `enter` callback. With unlimited limits, callbacks still run
-    /// in the same order, but budget admission and measurement are skipped.
+    /// When any value limit is enabled, each node is checked against the
+    /// applicable point limits and configured cumulative quotas, and its
+    /// measured use is staged before its `enter` callback. Cumulative usage
+    /// is produced only for dimensions with a configured cumulative quota;
+    /// for example, a transaction configured only with `max_depth` keeps
+    /// `used_nodes() == None`. With unlimited limits, callbacks still run in
+    /// the same order, but budget admission and measurement are skipped.
     ///
     /// # Type Parameters
     ///
@@ -168,11 +172,15 @@ where
 
     /// Accounts every node and payload without invoking a domain visitor.
     ///
-    /// With finite limits, every node and payload is measured and staged in
-    /// the borrowed transaction. The caller decides whether to commit it
-    /// after any surrounding work succeeds. With unlimited limits, this
-    /// method returns `Ok(())` without traversing or measuring the tree, so
-    /// success does not mean the complete tree was accounted.
+    /// When any value limit is enabled, every node is checked against the
+    /// applicable point limits and configured cumulative quotas, and its
+    /// measured use is staged in the borrowed transaction. Cumulative usage
+    /// is produced only for dimensions with a configured cumulative quota;
+    /// for example, a transaction configured only with `max_depth` keeps
+    /// `used_nodes() == None`. The caller decides whether to commit the
+    /// transaction after any surrounding work succeeds. With unlimited
+    /// limits, this method returns `Ok(())` without traversing or measuring
+    /// the tree, so success does not mean the complete tree was accounted.
     ///
     /// # Parameters
     ///
