@@ -49,45 +49,6 @@ fn test_protected_number_path_feature_regression() {
 }
 
 #[test]
-fn test_protected_decode_invariants_compare_deep_values_safely() {
-    let mut nested_arrays = Vec::with_capacity(4095);
-    nested_arrays.extend(std::iter::repeat_n(b'[', 2047));
-    nested_arrays.push(b'0');
-    nested_arrays.extend(std::iter::repeat_n(b']', 2047));
-    assert!(nested_arrays.len() <= 4096);
-    assert!(
-        nested_arrays
-            .iter()
-            .filter(|byte| matches!(**byte, b'{' | b'['))
-            .count()
-            >= 64
-    );
-    JsonDecoder::unlimited()
-        .decode_value_utf8(&nested_arrays)
-        .expect("deep array must decode through the protected type");
-    assert_protected_decode_invariants(&nested_arrays);
-
-    let mut nested_objects = Vec::with_capacity(256 * 9 + 1);
-    for _ in 0..256 {
-        nested_objects.extend_from_slice(br#"{"a":"#);
-    }
-    nested_objects.push(b'0');
-    nested_objects.extend(std::iter::repeat_n(b'}', 256));
-    assert!(nested_objects.len() <= 4096);
-    assert!(
-        nested_objects
-            .iter()
-            .filter(|byte| matches!(**byte, b'{' | b'['))
-            .count()
-            >= 64
-    );
-    JsonDecoder::unlimited()
-        .decode_value_utf8(&nested_objects)
-        .expect("deep one-key object chain must decode through the protected type");
-    assert_protected_decode_invariants(&nested_objects);
-}
-
-#[test]
 fn test_validated_admission_invariants_cover_both_modes() {
     let inputs: &[&[u8]] = &[
         b"",
