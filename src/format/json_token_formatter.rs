@@ -187,6 +187,7 @@ fn make_plan(input: &[u8], options: &JsonPrettyOptions, maximum: Option<usize>) 
         input,
         options,
         maximum,
+        over_limit: false,
         actions: Vec::new(),
         stack: Vec::new(),
         length: 0,
@@ -209,7 +210,7 @@ fn make_plan(input: &[u8], options: &JsonPrettyOptions, maximum: Option<usize>) 
     if options.trailing_newline {
         planner.byte(b'\n')?;
     }
-    if maximum.is_some_and(|maximum| planner.length > maximum) {
+    if planner.over_limit {
         return Err(JsonPrettyError::new(JsonPrettyErrorKind::OutputLimit, None, None));
     }
     Ok(Plan {

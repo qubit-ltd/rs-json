@@ -27,12 +27,14 @@ pub(in crate::format) struct Planner<'a> {
     /// Optional maximum retained output length; exceeding it does not stop
     /// scanning.
     pub(in crate::format) maximum: Option<usize>,
+    /// Whether finite-limit output accounting has crossed the maximum.
+    pub(in crate::format) over_limit: bool,
     /// Operations retained for rendering, including only the prefix within the
     /// limit.
     pub(in crate::format) actions: Vec<Action>,
     /// Open container formatting state, ordered from outermost to innermost.
     pub(in crate::format) stack: Vec<Container>,
-    /// Full planned output length, including bytes beyond `maximum`.
+    /// Planned output length, bounded by `maximum` when finite.
     pub(in crate::format) length: usize,
 }
 
@@ -55,8 +57,7 @@ impl Planner<'_> {
         self.push(Action::Byte(byte), 1)
     }
 
-    /// Adds to the full output length, returning `Capacity` if it cannot be
-    /// represented.
+    /// Adds output length, saturating at a finite maximum once exceeded.
     ///
     /// # Parameters
     ///
@@ -68,20 +69,29 @@ impl Planner<'_> {
     ///
     /// # Errors
     ///
-    /// Returns `Capacity` if the accumulated length overflows.
+    /// Returns `Capacity` only when unlimited length arithmetic overflows.
     fn add_len(&mut self, amount: usize) -> Result<(), JsonPrettyError> {
-        self.length = self
-            .length
-            .checked_add(amount)
-            .ok_or_else(|| crate::format::json_token_formatter::capacity_error(None))?;
+        if self.over_limit {
+            return Ok(());
+        }
+        if let Some(maximum) = self.maximum {
+            if amount > maximum - self.length {
+                self.over_limit = true;
+                return Ok(());
+            }
+            self.length += amount;
+        } else {
+            self.length = self
+                .length
+                .checked_add(amount)
+                .ok_or_else(|| crate::format::json_token_formatter::capacity_error(None))?;
+        }
         Ok(())
     }
-    /// Accumulates the full planned length even after the output limit is
-    /// exceeded. Actions past the limit are not retained, but scanning
-    /// continues so a later syntax error is reported before the final
-    /// output-limit rejection.
-    /// Records an operation unless the full length has crossed the configured
-    /// limit.
+    /// Accumulates planned length until it crosses the limit. Actions past the
+    /// limit are not retained, but scanning continues so a later syntax error
+    /// is reported before the final output-limit rejection.
+    /// Records an operation unless the configured limit has been crossed.
     ///
     /// # Parameters
     ///
@@ -98,7 +108,7 @@ impl Planner<'_> {
     /// Returns `Capacity` if length arithmetic or action allocation fails.
     fn push(&mut self, action: Action, length: usize) -> Result<(), JsonPrettyError> {
         self.add_len(length)?;
-        if self.maximum.is_some_and(|maximum| self.length > maximum) {
+        if self.over_limit {
             return Ok(());
         }
         self.actions
@@ -149,11 +159,14 @@ impl Planner<'_> {
             .options
             .max_indent_levels
             .map_or(levels, |maximum| levels.min(maximum));
-        let count = self
-            .options
-            .indent_width
-            .checked_mul(shown)
-            .ok_or_else(|| crate::format::json_token_formatter::capacity_error(None))?;
+        let count = match self.options.indent_width.checked_mul(shown) {
+            Some(count) => count,
+            None if self.maximum.is_some() => {
+                self.over_limit = true;
+                return Ok(());
+            }
+            None => return Err(crate::format::json_token_formatter::capacity_error(None)),
+        };
         if count != 0 {
             self.push(Action::Spaces(count), count)?;
         }
@@ -401,6 +414,7 @@ mod tests {
             input: b"[]",
             options: &options,
             maximum: None,
+            over_limit: false,
             actions: Vec::new(),
             stack: Vec::new(),
             length: 0,
@@ -427,6 +441,7 @@ mod tests {
                 input: b"[]",
                 options: &options,
                 maximum: None,
+                over_limit: false,
                 actions: Vec::new(),
                 length: 0,
                 stack: vec![Container {
@@ -455,6 +470,7 @@ mod tests {
                 input,
                 options,
                 maximum: Some(8),
+                over_limit: false,
                 actions: Vec::new(),
                 stack: Vec::new(),
                 length: 0,
@@ -476,6 +492,7 @@ mod tests {
             input: b"0",
             options: &options,
             maximum: Some(0),
+            over_limit: false,
             actions: Vec::new(),
             stack: Vec::new(),
             length: 0,
