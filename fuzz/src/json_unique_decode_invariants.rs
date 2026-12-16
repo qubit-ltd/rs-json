@@ -186,6 +186,10 @@ pub fn assert_validated_admission_invariants(input: &[u8]) {
 /// Checks protected and validated decode agreement, plus token-preserving
 /// formatter invariants for a complete bounded input.
 pub fn assert_protected_decode_invariants(input: &[u8]) {
+    assert_protected_decode_invariants_with_report(input, |_| {});
+}
+
+fn assert_protected_decode_invariants_with_report(input: &[u8], mut report: impl FnMut(JsonValidatedAdmissionPolicy)) {
     if input.len() > 4096 {
         return;
     }
@@ -208,6 +212,7 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
                 actual, checked,
                 "admission policies must preserve the complete protected value"
             );
+            report(policy);
             if is_within_reference_domain(input) {
                 assert_values_equal(actual.as_value(), checked.as_value());
                 assert_number_events_match_reference(input, &events);
@@ -283,6 +288,59 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
         assert_eq!(
             reusable.session().input_budget().map(|budget| budget.used()),
             Some(input.len().saturating_add(1)),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qubit_json::decode::JsonValidatedAdmissionPolicy;
+
+    use super::assert_protected_decode_invariants_with_report;
+
+    #[test]
+    fn test_protected_decode_invariants_compare_deep_values_safely() {
+        let mut nested_arrays = Vec::with_capacity(4095);
+        nested_arrays.extend(std::iter::repeat_n(b'[', 2047));
+        nested_arrays.push(b'0');
+        nested_arrays.extend(std::iter::repeat_n(b']', 2047));
+        assert!(nested_arrays.len() <= 4096);
+        assert!(
+            nested_arrays
+                .iter()
+                .filter(|byte| matches!(**byte, b'{' | b'['))
+                .count()
+                >= 64
+        );
+        assert_both_policies_completed(&nested_arrays);
+
+        let mut nested_objects = Vec::with_capacity(256 * 9 + 1);
+        for _ in 0..256 {
+            nested_objects.extend_from_slice(br#"{"a":"#);
+        }
+        nested_objects.push(b'0');
+        nested_objects.extend(std::iter::repeat_n(b'}', 256));
+        assert!(nested_objects.len() <= 4096);
+        assert!(
+            nested_objects
+                .iter()
+                .filter(|byte| matches!(**byte, b'{' | b'['))
+                .count()
+                >= 64
+        );
+        assert_both_policies_completed(&nested_objects);
+    }
+
+    fn assert_both_policies_completed(input: &[u8]) {
+        let mut reports = Vec::new();
+        assert_protected_decode_invariants_with_report(input, |policy| reports.push(policy));
+        assert_eq!(
+            reports,
+            [
+                JsonValidatedAdmissionPolicy::Immediate,
+                JsonValidatedAdmissionPolicy::TokenFirst
+            ],
+            "each deep fixture must complete both protected value comparisons once, in order",
         );
     }
 }
