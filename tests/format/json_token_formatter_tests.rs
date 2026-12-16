@@ -70,8 +70,8 @@ fn test_finite_limit_keeps_syntax_precedence_with_maximum_indent_width() {
         .build()
         .expect("valid options");
 
-    let error = format_json_tokens(b"[0]x", &options, Some(0))
-        .expect_err("invalid trailing input must remain a syntax error");
+    let error =
+        format_json_tokens(b"[0]x", &options, Some(0)).expect_err("invalid trailing input must remain a syntax error");
     assert_eq!(error.kind(), JsonPrettyErrorKind::Syntax);
 
     let mut output = Vec::new();

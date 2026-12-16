@@ -273,7 +273,8 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
     }
 }
 
-/// Compares each callback with numbers scanned from the original known-valid JSON.
+/// Compares each callback with numbers scanned from the original known-valid
+/// JSON.
 fn assert_number_events_match_reference(input: &[u8], events: &[(Vec<JsonPathSegment>, String, usize)]) {
     let expected = scan_reference_numbers(input);
     compare_number_events(input, events, &expected).unwrap_or_else(|error| panic!("{error}"));
@@ -297,22 +298,39 @@ fn compare_number_events(
     expected: &[ReferenceNumber],
 ) -> Result<(), String> {
     if events.len() != expected.len() {
-        return Err(format!("expected {} number callbacks, got {}", expected.len(), events.len()));
+        return Err(format!(
+            "expected {} number callbacks, got {}",
+            expected.len(),
+            events.len()
+        ));
     }
     for ((path, raw, offset), reference) in events.iter().zip(expected) {
         if path != &reference.path {
-            return Err(format!("number callback path {path:?} != reference {:?}", reference.path));
+            return Err(format!(
+                "number callback path {path:?} != reference {:?}",
+                reference.path
+            ));
         }
         if *offset != reference.start || offset.saturating_add(raw.len()) != reference.end {
-            return Err(format!("number callback span {offset}..{} != reference {}..{}", offset.saturating_add(raw.len()), reference.start, reference.end));
+            return Err(format!(
+                "number callback span {offset}..{} != reference {}..{}",
+                offset.saturating_add(raw.len()),
+                reference.start,
+                reference.end
+            ));
         }
         if input.get(reference.start..reference.end) != Some(raw.as_bytes()) {
-            return Err(format!("number callback token {raw:?} does not match original source span"));
+            return Err(format!(
+                "number callback token {raw:?} does not match original source span"
+            ));
         }
         let actual = parse_strict_reference_number(raw)
             .map_err(|_| format!("number callback token {raw:?} violates number contract"))?;
         if actual != reference.value {
-            return Err(format!("number callback value {actual} != reference {}", reference.value));
+            return Err(format!(
+                "number callback value {actual} != reference {}",
+                reference.value
+            ));
         }
     }
     Ok(())
@@ -322,11 +340,20 @@ fn compare_number_events(
 /// number token offsets and decoded object paths in source order.
 fn scan_reference_numbers(input: &[u8]) -> Vec<ReferenceNumber> {
     let (_, replacement_key) = replace_raw_value_protocol_key(input);
-    let mut scanner = NumberScanner { input, offset: 0, numbers: Vec::new(), replacement_key };
+    let mut scanner = NumberScanner {
+        input,
+        offset: 0,
+        numbers: Vec::new(),
+        replacement_key,
+    };
     scanner.skip_whitespace();
     scanner.value(&mut Vec::new());
     scanner.skip_whitespace();
-    assert_eq!(scanner.offset, input.len(), "reference scanner must consume known-valid JSON");
+    assert_eq!(
+        scanner.offset,
+        input.len(),
+        "reference scanner must consume known-valid JSON"
+    );
     scanner.numbers
 }
 
@@ -338,7 +365,9 @@ struct NumberScanner<'a> {
 }
 impl NumberScanner<'_> {
     fn skip_whitespace(&mut self) {
-        while self.input.get(self.offset).is_some_and(u8::is_ascii_whitespace) { self.offset += 1; }
+        while self.input.get(self.offset).is_some_and(u8::is_ascii_whitespace) {
+            self.offset += 1;
+        }
     }
     fn string(&mut self) -> String {
         let start = self.offset;
@@ -346,42 +375,71 @@ impl NumberScanner<'_> {
         let mut escaped = false;
         while let Some(&byte) = self.input.get(self.offset) {
             self.offset += 1;
-            if escaped { escaped = false; }
-            else if byte == b'\\' { escaped = true; }
-            else if byte == b'"' { break; }
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                break;
+            }
         }
         serde_json::from_slice(&self.input[start..self.offset]).expect("known-valid string token")
     }
     fn value(&mut self, path: &mut Vec<JsonPathSegment>) {
         self.skip_whitespace();
         match self.input[self.offset] {
-            b'"' => { self.string(); }
+            b'"' => {
+                self.string();
+            }
             b'[' => {
-                self.offset += 1; self.skip_whitespace(); let mut index = 0;
+                self.offset += 1;
+                self.skip_whitespace();
+                let mut index = 0;
                 while self.input[self.offset] != b']' {
-                    path.push(JsonPathSegment::Index(index)); self.value(path); path.pop();
-                    index += 1; self.skip_whitespace();
-                    if self.input[self.offset] == b',' { self.offset += 1; self.skip_whitespace(); }
+                    path.push(JsonPathSegment::Index(index));
+                    self.value(path);
+                    path.pop();
+                    index += 1;
+                    self.skip_whitespace();
+                    if self.input[self.offset] == b',' {
+                        self.offset += 1;
+                        self.skip_whitespace();
+                    }
                 }
                 self.offset += 1;
             }
             b'{' => {
-                self.offset += 1; self.skip_whitespace();
+                self.offset += 1;
+                self.skip_whitespace();
                 while self.input[self.offset] != b'}' {
-                    let key = self.string(); self.skip_whitespace(); self.offset += 1;
+                    let key = self.string();
+                    self.skip_whitespace();
+                    self.offset += 1;
                     let key = if key == RAW_VALUE_PROTOCOL_NAME {
                         self.replacement_key.clone()
                     } else {
                         key
                     };
-                    path.push(JsonPathSegment::Key(key)); self.value(path); path.pop(); self.skip_whitespace();
-                    if self.input[self.offset] == b',' { self.offset += 1; self.skip_whitespace(); }
+                    path.push(JsonPathSegment::Key(key));
+                    self.value(path);
+                    path.pop();
+                    self.skip_whitespace();
+                    if self.input[self.offset] == b',' {
+                        self.offset += 1;
+                        self.skip_whitespace();
+                    }
                 }
                 self.offset += 1;
             }
             b'-' | b'0'..=b'9' => {
                 let start = self.offset;
-                while self.input.get(self.offset).is_some_and(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')) { self.offset += 1; }
+                while self
+                    .input
+                    .get(self.offset)
+                    .is_some_and(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'))
+                {
+                    self.offset += 1;
+                }
                 let end = self.offset;
                 let raw = std::str::from_utf8(&self.input[start..end]).expect("known-valid number is UTF-8");
                 let value = parse_strict_reference_number(raw).expect("known-valid reference number");
@@ -393,9 +451,18 @@ impl NumberScanner<'_> {
                         *key = RAW_VALUE_PROTOCOL_NAME.to_owned();
                     }
                 }
-                self.numbers.push(ReferenceNumber { path: restored_path, start, end, value });
+                self.numbers.push(ReferenceNumber {
+                    path: restored_path,
+                    start,
+                    end,
+                    value,
+                });
             }
-            _ => { while self.input.get(self.offset).is_some_and(u8::is_ascii_alphabetic) { self.offset += 1; } }
+            _ => {
+                while self.input.get(self.offset).is_some_and(u8::is_ascii_alphabetic) {
+                    self.offset += 1;
+                }
+            }
         }
     }
 }
