@@ -204,8 +204,13 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
                 Ok(JsonNumberPolicy::Preserve)
             });
             let checked = checked.expect("Preserve validation must accept protected-path successes");
-            assert_values_equal(actual.as_value(), checked.as_value());
+            assert_eq!(
+                actual,
+                checked,
+                "admission policies must preserve the complete protected value"
+            );
             if is_within_reference_domain(input) {
+                assert_values_equal(actual.as_value(), checked.as_value());
                 assert_number_events_match_reference(input, &events);
             }
             for (_, raw, offset) in &events {
