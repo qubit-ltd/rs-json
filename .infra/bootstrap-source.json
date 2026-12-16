@@ -20,7 +20,7 @@
     },
     ".infra/bin/ci-check.sh": {
       "executable": true,
-      "sha256": "80a5fb0d57d853ccd27e6b3e9d76effad95c29847fb2ea8ccae4d135fa3ec324"
+      "sha256": "03ae00e7f6a056d43c99e8724d128cc44040cddb8f0a2ab9aa9de643a531783a"
     },
     ".infra/bin/coverage.sh": {
       "executable": true,
@@ -155,8 +155,8 @@
       "sha256": "1a91a61d35bbb64bb940a72c32a2139835430a8432de0b623f5ccf1ebe08f30f"
     }
   },
-  "package_sha256": "b137c13132f8776c251c440d2d98ed6ee7c9da8b241fb3f2a8fe4a8bbb6916fa",
+  "package_sha256": "32fc9d75b066187929fce4bb66bdea58b0656ec37d79d38b2329671d77a1e578",
   "schema": 1,
   "source_repository": "https://github.com/qubit-ltd/rs-infra-tools.git",
-  "source_revision": "e8bbe4d5d49715b5b3e788a7daa92fcc8a3d4b56"
+  "source_revision": "b08ce3dd8a236a43d7c4609cb505bc169f53e53f"
 }
