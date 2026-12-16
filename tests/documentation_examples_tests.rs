@@ -76,10 +76,7 @@ fn rust_blocks(markdown: &str, document: &str) -> RustScan {
         if let Some(fence) = active.as_mut() {
             let marker_length = content.chars().take_while(|ch| *ch == fence.marker).count();
             let trailing = &content[marker_length * fence.marker.len_utf8()..];
-            if indent_columns < 4
-                && marker_length >= fence.length
-                && trailing.chars().all(char::is_whitespace)
-            {
+            if indent_columns < 4 && marker_length >= fence.length && trailing.chars().all(char::is_whitespace) {
                 if fence.collecting_rust {
                     blocks.push(RustBlock {
                         fence_line: fence.line,
