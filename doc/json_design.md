@@ -345,11 +345,14 @@ available for compatibility and return bare `serde_json::Value`. Pass
 The locked feature matrix runs all eight root-crate combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order` against the
 serde_json version recorded in the current `Cargo.lock`, plus four first-party
-fuzz feature groups sharing that version. The remote job remains named
-`Feature matrix (serde-json-default)` and covers all 12 groups. Every matrix
-Cargo command uses `--locked`, so the matrix does not switch dependency
-versions or write the lockfile. The manifest uses the `^1.0` requirement, and
-project maintenance updates dependencies to the latest available versions.
+fuzz feature groups sharing that version. The visible check name
+`Feature matrix (serde-json-default)` identifies the root-crate default-
+`serde_json` matrix step; the same CI job also runs the four fuzz groups. The
+full documented matrix entrypoint covers all eight root combinations plus
+those four groups (12 total). Every matrix Cargo command uses `--locked`, so
+the matrix does not switch dependency versions or write the lockfile. The
+manifest uses the `^1.0` requirement, and project maintenance updates
+dependencies to the latest available versions.
 The crate consumes map entries through the stable iterator interface. Root
 matrix commands target the crate's own unit and integration tests.
 

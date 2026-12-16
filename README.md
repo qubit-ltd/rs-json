@@ -405,12 +405,15 @@ runs the root crate tests with eight combinations of `jcs`,
 `serde_json/arbitrary_precision`, and `serde_json/preserve_order`, using the
 `serde_json` version already recorded in the current `Cargo.lock`. The locked
 matrix covers eight root-crate feature combinations and four first-party fuzz
-feature groups, all sharing that `serde_json` version. The remote job remains
-named `Feature matrix (serde-json-default)` and runs all 12 groups. Each matrix
-command uses `--locked`, so it does not switch dependency versions. The manifest
-uses the `^1.0` requirement, and project maintenance updates dependencies to
-the latest available versions. The crate consumes map entries through the
-stable iterator interface. The `rust,ignore` examples require the optional JCS
+feature groups, all sharing that `serde_json` version. The visible check name
+`Feature matrix (serde-json-default)` identifies the root-crate default-
+`serde_json` matrix step. The same CI job also runs the four fuzz groups; the
+full documented matrix entrypoint covers all eight root combinations and those
+four groups (12 total). Each matrix command uses `--locked`, so it does not
+switch dependency versions. The manifest uses the `^1.0` requirement, and
+project maintenance updates dependencies to the latest available versions.
+The crate consumes map entries through the stable iterator interface. The
+`rust,ignore` examples require the optional JCS
 dependency feature; the commands below explicitly run them after enabling
 `jcs`.
 

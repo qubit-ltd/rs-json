@@ -215,7 +215,8 @@ JCS Value 构造复用共享 builder，没有独立固定容器上限；包含�
 `Decode` 中的预算错误返回。历史 `JcsDecodeError::MaterializationDepthLimit { limit, line, column }` 变体因源码兼容而保留，
 当前 builder 不会产生该变体。`decode_input` 沿用读取到首次零长度读取并缓冲完整文档的流程，有限输入上限允许一个不计费的探测字节。
 预算描述被计量资源，不构成精确 malloc 上限。JCS 解码只检查并构造值，已规范字节验证须由调用方将编码结果与输入比较。锁定的 feature 矩阵以当前 `Cargo.lock` 记录的 serde_json 版本运行
-根 crate 的 `jcs`、`arbitrary_precision` 和 `preserve_order` 八种组合，以及四组共享该版本的第一方 fuzz feature 组合。远程任务仍名为 `Feature matrix (serde-json-default)`，覆盖全部 12 组。
+根 crate 的 `jcs`、`arbitrary_precision` 和 `preserve_order` 八种组合，以及四组共享该版本的第一方 fuzz feature 组合。可见检查名 `Feature matrix (serde-json-default)` 标识根 crate 使用默认 `serde_json` feature 的矩阵步骤；同一个 CI job 还会运行四组 fuzz。
+完整的矩阵入口覆盖根 crate 的八种组合和四组 fuzz（共 12 组）。
 矩阵中的 Cargo 命令都使用 `--locked`，不会切换依赖版本或改写锁文件。manifest 采用 `^1.0` 版本要求，
 项目维护时会将依赖更新到可用的最新版本。crate 通过稳定的迭代器接口消费 map 成员。
 
