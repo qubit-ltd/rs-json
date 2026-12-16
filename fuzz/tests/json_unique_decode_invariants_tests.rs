@@ -17,9 +17,12 @@ use qubit_json::decode::JsonPathSegment;
 use qubit_json::decode::JsonValidatedAdmissionPolicy;
 use qubit_json::decode::JsonValidatedDecodeOptions;
 use qubit_json::value::DuplicateKeyRejectingJsonValue;
+use qubit_json_fuzz::json_syntax_reference::validate_json_syntax;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_protected_decode_invariants;
+use qubit_json_fuzz::json_unique_decode_invariants::assert_token_format_invariants;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_unique_decode_invariants;
 use qubit_json_fuzz::json_unique_decode_invariants::assert_validated_admission_invariants;
+use qubit_json_fuzz::json_unique_decode_invariants::reference_number_events_error;
 use qubit_json_fuzz::json_unique_decode_invariants::reference_number_events_match;
 use serde::de::DeserializeSeed;
 
@@ -246,11 +249,53 @@ fn test_number_reference_checks_duplicate_first_position_for_both_strategies() {
         assert_eq!(events.iter().map(|event| event.2).collect::<Vec<_>>(), [1, 3]);
         assert!(reference_number_events_match(input, &events));
     }
-    let duplicate_first = vec![
+    let valid_events = vec![
         (vec![JsonPathSegment::Index(0)], "1".to_owned(), 1),
-        (vec![JsonPathSegment::Index(0)], "1".to_owned(), 1),
+        (vec![JsonPathSegment::Index(1)], "1".to_owned(), 3),
     ];
-    assert!(!reference_number_events_match(input, &duplicate_first));
+    assert!(reference_number_events_match(input, &valid_events));
+    let second_offset_wrong = vec![
+        (vec![JsonPathSegment::Index(0)], "1".to_owned(), 1),
+        (vec![JsonPathSegment::Index(1)], "1".to_owned(), 1),
+    ];
+    let error = reference_number_events_error(input, &second_offset_wrong)
+        .expect("the second callback source offset must be checked");
+    assert!(error.contains("span 1..2 != reference 3..4"), "{error}");
+}
+
+#[test]
+fn test_number_reference_checks_repeated_values_at_distinct_source_offsets() {
+    let input = b"[2,2,2]";
+    assert_protected_decode_invariants(input);
+    for policy in [
+        JsonValidatedAdmissionPolicy::Immediate,
+        JsonValidatedAdmissionPolicy::TokenFirst,
+    ] {
+        let options = JsonValidatedDecodeOptions::builder().admission_policy(policy).build();
+        let mut decoder = JsonDecoder::unlimited();
+        let mut events = Vec::new();
+        decoder
+            .decode_unique_validated_utf8(input, &options, |path, token| {
+                events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
+                Ok::<_, std::convert::Infallible>(JsonNumberPolicy::Preserve)
+            })
+            .expect("both admission policies accept repeated numeric values");
+        assert_eq!(
+            events.iter().map(|event| event.2).collect::<Vec<_>>(),
+            [1, 3, 5]
+        );
+        assert!(reference_number_events_match(input, &events));
+    }
+}
+
+#[test]
+fn test_formatter_accepts_shallow_inputs_with_many_opening_delimiters() {
+    let string = format!(r#""{}""#, "[".repeat(64));
+    let array = format!("[{}]", vec!["[]"; 64].join(","));
+    for input in [string.as_bytes(), array.as_bytes()] {
+        validate_json_syntax(input).expect("independent syntax reference accepts shallow input");
+        assert_token_format_invariants(input);
+    }
 }
 
 #[test]

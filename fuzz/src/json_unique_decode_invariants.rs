@@ -133,7 +133,9 @@ pub fn assert_validated_admission_invariants(input: &[u8]) {
             }
             let options = builder.build();
             let mut decoder = JsonDecoder::with_limits(decode_limits(input, usize::MAX));
-            let result = decoder.decode_unique_validated_utf8(input, &options, |_, token| {
+            let mut events = Vec::new();
+            let result = decoder.decode_unique_validated_utf8(input, &options, |path, token| {
+                events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
                 let end = token
                     .offset()
                     .checked_add(token.raw().len())
@@ -164,6 +166,9 @@ pub fn assert_validated_admission_invariants(input: &[u8]) {
                 assert!(*offset <= input.len());
             }
             let accepted = result.ok();
+            if accepted.is_some() && is_within_reference_domain(input) {
+                assert_number_events_match_reference(input, &events);
+            }
             if maximum.is_none() {
                 let mut baseline = JsonDecoder::with_limits(decode_limits(input, usize::MAX));
                 let expected = baseline.decode_value_utf8(input).ok();
@@ -187,52 +192,54 @@ pub fn assert_protected_decode_invariants(input: &[u8]) {
     let mut protected = JsonDecoder::with_limits(decode_limits(input, usize::MAX));
     let actual = protected.decode_value_utf8(input);
     if let Ok(actual) = actual {
-        let options = JsonValidatedDecodeOptions::builder().build();
-        let mut validated = JsonDecoder::with_limits(decode_limits(input, usize::MAX));
-        let mut events = Vec::new();
-        let checked = validated.decode_unique_validated_utf8::<Infallible, _>(input, &options, |path, token| {
-            events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
-            Ok(JsonNumberPolicy::Preserve)
-        });
-        let checked = checked.expect("Preserve validation must accept protected-path successes");
-        if is_within_reference_domain(input) {
+        for policy in [
+            JsonValidatedAdmissionPolicy::Immediate,
+            JsonValidatedAdmissionPolicy::TokenFirst,
+        ] {
+            let options = JsonValidatedDecodeOptions::builder().admission_policy(policy).build();
+            let mut validated = JsonDecoder::with_limits(decode_limits(input, usize::MAX));
+            let mut events = Vec::new();
+            let checked = validated.decode_unique_validated_utf8::<Infallible, _>(input, &options, |path, token| {
+                events.push((path.to_vec(), token.raw().to_owned(), token.offset()));
+                Ok(JsonNumberPolicy::Preserve)
+            });
+            let checked = checked.expect("Preserve validation must accept protected-path successes");
             assert_values_equal(actual.as_value(), checked.as_value());
-            assert_number_events_match_reference(input, &events);
-        }
-        for (_, raw, offset) in &events {
-            assert_eq!(
-                input.get(*offset..offset.saturating_add(raw.len())),
-                Some(raw.as_bytes())
-            );
-        }
-        if input == br#"[1,{"x":2},3]"# {
-            assert_eq!(
-                events.iter().map(|event| event.0.clone()).collect::<Vec<_>>(),
-                vec![
-                    vec![JsonPathSegment::Index(0)],
-                    vec![JsonPathSegment::Index(1), JsonPathSegment::Key("x".to_owned())],
-                    vec![JsonPathSegment::Index(2)],
-                ],
-                "number callback paths must follow source array order",
-            );
-            assert_eq!(
-                events.iter().map(|event| event.1.as_str()).collect::<Vec<_>>(),
-                ["1", "2", "3"]
-            );
-        }
-        if input == br#"{"a\u0062":[4,5]}"# {
-            assert_eq!(
-                events.iter().map(|event| event.0.clone()).collect::<Vec<_>>(),
-                vec![
-                    vec![JsonPathSegment::Key("ab".to_owned()), JsonPathSegment::Index(0)],
-                    vec![JsonPathSegment::Key("ab".to_owned()), JsonPathSegment::Index(1)],
-                ],
-                "escaped object keys must be decoded in callback paths",
-            );
-            assert_eq!(
-                events.iter().map(|event| event.1.as_str()).collect::<Vec<_>>(),
-                ["4", "5"]
-            );
+            if is_within_reference_domain(input) {
+                assert_number_events_match_reference(input, &events);
+            }
+            for (_, raw, offset) in &events {
+                assert_eq!(input.get(*offset..offset.saturating_add(raw.len())), Some(raw.as_bytes()));
+            }
+            if input == br#"[1,{"x":2},3]"# {
+                assert_eq!(
+                    events.iter().map(|event| event.0.clone()).collect::<Vec<_>>(),
+                    vec![
+                        vec![JsonPathSegment::Index(0)],
+                        vec![JsonPathSegment::Index(1), JsonPathSegment::Key("x".to_owned())],
+                        vec![JsonPathSegment::Index(2)],
+                    ],
+                    "number callback paths must follow source array order",
+                );
+                assert_eq!(
+                    events.iter().map(|event| event.1.as_str()).collect::<Vec<_>>(),
+                    ["1", "2", "3"]
+                );
+            }
+            if input == br#"{"a\u0062":[4,5]}"# {
+                assert_eq!(
+                    events.iter().map(|event| event.0.clone()).collect::<Vec<_>>(),
+                    vec![
+                        vec![JsonPathSegment::Key("ab".to_owned()), JsonPathSegment::Index(0)],
+                        vec![JsonPathSegment::Key("ab".to_owned()), JsonPathSegment::Index(1)],
+                    ],
+                    "escaped object keys must be decoded in callback paths",
+                );
+                assert_eq!(
+                    events.iter().map(|event| event.1.as_str()).collect::<Vec<_>>(),
+                    ["4", "5"]
+                );
+            }
         }
         assert_exact_integer_oracle(input);
     } else {
@@ -290,6 +297,11 @@ struct ReferenceNumber {
 
 pub fn reference_number_events_match(input: &[u8], events: &[(Vec<JsonPathSegment>, String, usize)]) -> bool {
     compare_number_events(input, events, &scan_reference_numbers(input)).is_ok()
+}
+
+/// Returns a diagnostic when number callback events do not match the source reference.
+pub fn reference_number_events_error(input: &[u8], events: &[(Vec<JsonPathSegment>, String, usize)]) -> Option<String> {
+    compare_number_events(input, events, &scan_reference_numbers(input)).err()
 }
 
 fn compare_number_events(
@@ -565,7 +577,16 @@ pub fn assert_token_format_invariants(input: &[u8]) {
         .expect("fixed formatting options are valid");
     const MAX_OUTPUT: usize = 131_072;
     let result = format_json_tokens(input, &options, Some(MAX_OUTPUT));
-    if is_within_reference_domain(input) && validate_json_syntax(input).is_ok() {
+    assert_token_format_result(input, &options, MAX_OUTPUT, result);
+}
+
+fn assert_token_format_result(
+    input: &[u8],
+    options: &JsonPrettyOptions,
+    max_output: usize,
+    result: Result<Vec<u8>, qubit_json::format::JsonPrettyError>,
+) {
+    if validate_json_syntax(input).is_ok() {
         assert!(
             result.is_ok(),
             "reference-accepted shallow JSON must format successfully",
@@ -573,14 +594,14 @@ pub fn assert_token_format_invariants(input: &[u8]) {
     }
     let Ok(output) = result else {
         let mut writer = Vec::new();
-        assert!(write_json_tokens(&mut writer, input, &options, Some(MAX_OUTPUT)).is_err());
+        assert!(write_json_tokens(&mut writer, input, options, Some(max_output)).is_err());
         assert!(writer.is_empty(), "planning failures must not write a prefix");
         return;
     };
     validate_json_syntax(input).expect("formatter accepted malformed source JSON");
     validate_json_syntax(&output).expect("formatter produced malformed JSON");
     let mut writer = Vec::new();
-    write_json_tokens(&mut writer, input, &options, Some(MAX_OUTPUT))
+    write_json_tokens(&mut writer, input, options, Some(max_output))
         .expect("the same valid plan must write successfully");
     assert_eq!(writer, output);
     let source_tokens = remove_external_json_whitespace(input);
