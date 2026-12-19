@@ -298,6 +298,7 @@ pub(super) fn capacity_error(source: Option<Box<dyn Error + Send + Sync>>) -> Js
 /// A formatter error with kind `Io` and the original write failure as its
 /// source.
 #[must_use]
-fn io_error(error: std::io::Error) -> JsonPrettyError {
+fn io_error(error: qubit_io::TransferError) -> JsonPrettyError {
+    let error = crate::internal::transfer_error_into_io(error);
     JsonPrettyError::new(JsonPrettyErrorKind::Io, None, Some(Box::new(error)))
 }

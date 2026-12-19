@@ -336,7 +336,8 @@ where
             output.into_result(result)
         };
         result?;
-        qubit_io::Output::flush(writer).map_err(JsonEncodeError::<R, Q>::write)?;
+        qubit_io::Output::flush(writer)
+            .map_err(|error| JsonEncodeError::<R, Q>::write(crate::internal::transfer_error_into_io(error)))?;
         attempt.commit().map_err(JsonEncodeError::<R, Q>::budget)?;
         Ok(())
     }

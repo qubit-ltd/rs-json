@@ -11,7 +11,6 @@ use std::error::Error;
 use std::io::Cursor;
 use std::io::Error as IoError;
 use std::io::ErrorKind;
-use std::io::Result as IoResult;
 
 use qubit_budget::ResourceLimit;
 use qubit_budget::json::JsonDecodeLimits;
@@ -824,11 +823,19 @@ impl OnlyInput {
 impl Input for OnlyInput {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> IoResult<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         self.reads += 1;
         if self.interrupt_once {
             self.interrupt_once = false;
-            return Err(ErrorKind::Interrupted.into());
+            return Err(qubit_io::TransferError::from_io(
+                IoError::from(ErrorKind::Interrupted),
+                qubit_io::TransferProgress::Exact(0),
+            ));
         }
         if count == 0 {
             return Ok(0);
@@ -839,7 +846,10 @@ impl Input for OnlyInput {
         }
         if self.next == self.chunks.len() {
             return if self.fail_after_chunks {
-                Err(IoError::other("sensitive source text"))
+                Err(qubit_io::TransferError::from_io(
+                    IoError::other("sensitive source text"),
+                    qubit_io::TransferProgress::Exact(0),
+                ))
             } else {
                 Ok(0)
             };
@@ -867,7 +877,12 @@ struct ZeroTerminatingInput {
 impl Input for ZeroTerminatingInput {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> IoResult<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         self.reads += 1;
         if count == 0 {
             return Ok(0);

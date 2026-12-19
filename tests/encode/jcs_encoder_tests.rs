@@ -31,12 +31,12 @@ struct SharedOutput(Rc<RefCell<Vec<u8>>>);
 impl Output for SharedOutput {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         self.0.borrow_mut().extend_from_slice(&input[index..index + count]);
         Ok(count)
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         Ok(())
     }
 }
@@ -46,12 +46,12 @@ struct OutputOnly(Rc<RefCell<Vec<u8>>>);
 impl Output for OutputOnly {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         self.0.borrow_mut().extend_from_slice(&bytes[index..index + count]);
         Ok(count)
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         Ok(())
     }
 }
@@ -64,18 +64,21 @@ struct PrefixOutput {
 impl Output for PrefixOutput {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         let mut bytes = self.bytes.borrow_mut();
         let remaining = self.max_bytes.saturating_sub(bytes.len());
         if remaining == 0 {
-            return Err(io::Error::other("injected destination failure"));
+            return Err(qubit_io::TransferError::from_io(
+                io::Error::other("injected destination failure"),
+                qubit_io::TransferProgress::Exact(0),
+            ));
         }
         let written = count.min(remaining);
         bytes.extend_from_slice(&input[index..index + written]);
         Ok(written)
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         Ok(())
     }
 }
@@ -85,13 +88,16 @@ struct FlushFailureOutput(Rc<RefCell<Vec<u8>>>);
 impl Output for FlushFailureOutput {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         self.0.borrow_mut().extend_from_slice(&input[index..index + count]);
         Ok(count)
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        Err(io::Error::other("injected flush failure"))
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
+        Err(qubit_io::TransferError::from_io(
+            io::Error::other("injected flush failure"),
+            qubit_io::TransferProgress::Exact(0),
+        ))
     }
 }
 
@@ -100,11 +106,16 @@ struct ZeroOutput;
 impl Output for ZeroOutput {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, _input: &[u8], _index: usize, _count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(
+        &mut self,
+        _input: &[u8],
+        _index: usize,
+        _count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         Ok(0)
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         Ok(())
     }
 }
@@ -130,12 +141,12 @@ struct FlushTrackedOutput {
 impl Output for FlushTrackedOutput {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         self.bytes.extend_from_slice(&input[index..index + count]);
         Ok(count)
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         *self.flushed.borrow_mut() = true;
         Ok(())
     }

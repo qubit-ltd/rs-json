@@ -181,6 +181,7 @@ where
                 Ok(written)
             }
             Err(error) => {
+                let error = crate::internal::transfer_error_into_io(error);
                 if error.kind() == io::ErrorKind::Interrupted {
                     Err(error)
                 } else {
@@ -202,7 +203,7 @@ where
     fn flush(&mut self) -> io::Result<()> {
         match qubit_io::Output::flush(&mut *self.writer) {
             Ok(()) => Ok(()),
-            Err(error) => Err(self.record_io_error(error)),
+            Err(error) => Err(self.record_io_error(crate::internal::transfer_error_into_io(error))),
         }
     }
 }

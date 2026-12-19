@@ -9,7 +9,6 @@ use std::error::Error;
 use std::io::Cursor;
 use std::io::Error as IoError;
 use std::io::ErrorKind;
-use std::io::Result as IoResult;
 
 use qubit_budget::json::JsonDecodeLimits;
 use qubit_budget::json::JsonResource;
@@ -49,14 +48,25 @@ impl ScriptedJcsInput {
 impl Input for ScriptedJcsInput {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> IoResult<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         self.reads += 1;
         if self.interrupt_once {
             self.interrupt_once = false;
-            return Err(IoError::from(ErrorKind::Interrupted));
+            return Err(qubit_io::TransferError::from_io(
+                IoError::from(ErrorKind::Interrupted),
+                qubit_io::TransferProgress::Exact(0),
+            ));
         }
         if self.fail_at == Some(self.position) {
-            return Err(IoError::other("scripted terminal read failure"));
+            return Err(qubit_io::TransferError::from_io(
+                IoError::other("scripted terminal read failure"),
+                qubit_io::TransferProgress::Exact(0),
+            ));
         }
         if self.position == self.bytes.len() {
             return Ok(0);

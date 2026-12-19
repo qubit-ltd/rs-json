@@ -1423,7 +1423,11 @@ where
                 Ok(count) => count,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => {
-                    return Err(JsonDecodeError::read(error, raw_input_bytes, diagnostic_policy));
+                    return Err(JsonDecodeError::read(
+                        crate::internal::transfer_error_into_io(error),
+                        raw_input_bytes,
+                        diagnostic_policy,
+                    ));
                 }
             };
             let charged = admitted.map_or(count, |admitted| count.min(admitted));

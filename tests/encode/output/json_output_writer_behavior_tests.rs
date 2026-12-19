@@ -153,18 +153,29 @@ struct RecordingOutput {
 impl Output for RecordingOutput {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, _input: &[u8], _index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(
+        &mut self,
+        _input: &[u8],
+        _index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         if self.fail_write {
-            Err(io::Error::other("injected write failure"))
+            Err(qubit_io::TransferError::from_io(
+                io::Error::other("injected write failure"),
+                qubit_io::TransferProgress::Exact(0),
+            ))
         } else {
             Ok(count)
         }
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         self.flushes += 1;
         if self.fail_flush {
-            Err(io::Error::other("injected flush failure"))
+            Err(qubit_io::TransferError::from_io(
+                io::Error::other("injected flush failure"),
+                qubit_io::TransferProgress::Exact(0),
+            ))
         } else {
             Ok(())
         }

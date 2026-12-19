@@ -51,12 +51,12 @@ struct OnlyOutput(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
 impl Output for OnlyOutput {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         self.0.borrow_mut().extend_from_slice(&bytes[index..index + count]);
         Ok(count)
     }
 
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         Ok(())
     }
 }
