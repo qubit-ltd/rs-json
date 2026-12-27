@@ -78,15 +78,21 @@ class JsonFeatureMatrixTests(unittest.TestCase):
         self.assertNotIn("--precise", source)
         self.assertNotIn("BASELINE_SERDE_JSON", source)
 
-    def test_ci_keeps_shared_jobs_and_adds_the_repo_local_locked_matrix(self) -> None:
+    def test_ci_runs_the_shared_feature_matrix_and_additional_miri_checks(self) -> None:
         workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
         self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main", workflow)
-        self.assertIn("feature-matrix-enabled: false", workflow)
-        self.assertIn("locked-json-feature-matrix:", workflow)
-        self.assertIn("name: Feature matrix (serde-json-default)", workflow)
-        self.assertIn("run: python3 .infra/ci/check-json-feature-matrix.py", workflow)
-        self.assertNotIn("verify-extra-script:", workflow)
-        self.assertIn("miri-preserve-order:", workflow)
+        self.assertNotIn("feature-matrix-enabled: false", workflow)
+        self.assertIn("verify-extra-script:", workflow)
+        self.assertIn(
+            "miri test --locked --test tests --features serde_json/preserve_order "
+            "value::traverse::json_tree_mutator_tests",
+            workflow,
+        )
+        self.assertIn("miri test --locked --lib test_owner_drop_fallback_", workflow)
+        self.assertIn(
+            "miri test --locked --lib --features serde_json/preserve_order test_owner_drop_fallback_",
+            workflow,
+        )
 
     def test_local_ci_entrypoint_runs_the_locked_matrix_once(self) -> None:
         root = SCRIPT.parents[2]
