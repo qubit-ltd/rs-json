@@ -57,7 +57,7 @@ stacker = "^0.1"
 serde_json_canonicalizer = { version = "^0.4", optional = true }
 thiserror = "^2.0"
 
-qubit-budget = { version = "^0.11", features = ["json"] }
+qubit-budget = { version = "^0.12", features = ["json"] }
 qubit-io = "^0.21"
 
 [dev-dependencies]

@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-qubit-json = { features = ["jcs"] , version = "^0.15", path = "../../../" }
-qubit-budget = { version = "^0.11", features = ["json"] }
+qubit-json = { features = ["jcs"] , path = "../../.."}
+qubit-budget = { version = "^0.12", features = ["json"] }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
