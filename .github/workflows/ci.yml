@@ -27,6 +27,7 @@ jobs:
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
     with:
       verify-extra-script: |
+        python3 .infra/ci/check-json-feature-matrix.py --float-roundtrip-only
         rustup toolchain install "$RS_INFRA_NIGHTLY_TOOLCHAIN" --profile minimal --component miri,rust-src
         cargo +"$RS_INFRA_NIGHTLY_TOOLCHAIN" miri setup
         cargo +"$RS_INFRA_NIGHTLY_TOOLCHAIN" miri test --locked --test tests --features serde_json/preserve_order value::traverse::json_tree_mutator_tests

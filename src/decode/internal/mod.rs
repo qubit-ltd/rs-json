@@ -12,6 +12,7 @@ mod decode_metadata;
 mod json_decode_engine;
 mod json_document_decoder;
 pub(super) mod json_normalizer;
+mod json_preflight_consumer;
 mod markdown_fence;
 mod typed_seed;
 mod validated_consumer_error;

@@ -80,6 +80,20 @@ impl Input for ScriptedJcsInput {
 }
 
 #[test]
+fn test_jcs_binary64_rounding_matches_fixed_bits() {
+    for (text, bits) in [
+        ("103.19061096818507", 0x4059_cc32_f858_a748_u64),
+        ("9007199254740993", 9007199254740992.0_f64.to_bits()),
+        ("-0", (-0.0_f64).to_bits()),
+        ("5e-324", 1),
+    ] {
+        let value = JcsDecoder::unlimited().decode_str(text).unwrap();
+        assert_eq!(value.as_f64().unwrap().to_bits(), bits, "{text}");
+    }
+    assert!(JcsDecoder::unlimited().decode_str("1e400").is_err());
+}
+
+#[test]
 fn test_jcs_decoder_accepts_binary64_integer_text() {
     let input = "100000000000000000000";
     assert!(JsonDecoder::unlimited().decode_str::<Value>(input).is_err());

@@ -17,11 +17,11 @@ cleanup of JSON embedded in external text.
 
 ## Installation
 
-For the `0.14` version described by this checkout:
+For the `0.15` version described by this checkout:
 
 ```toml
 [dependencies]
-qubit-json = "^0.14"
+qubit-json = "^0.15"
 qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
@@ -30,7 +30,7 @@ Local checkout:
 
 ```toml
 [dependencies]
-qubit-json = { version = "^0.14", path = "../rs-json" }
+qubit-json = { version = "^0.15", path = "../rs-json" }
 qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
@@ -41,8 +41,32 @@ derived application types.
 To enable RFC 8785 canonical output, opt into the feature explicitly:
 
 ```toml
-qubit-json = { version = "^0.14", features = ["jcs"] }
+qubit-json = { version = "^0.15", features = ["jcs"] }
 ```
+
+### Upgrade to 0.15 without forwarding `float_roundtrip`
+
+The default dependency still enables `serde_json/float_roundtrip`. To use
+strict admission while keeping your application's existing serde_json feature
+selection, set `default-features = false` on the dependency.
+
+```toml
+qubit-json = { version = "^0.15", default-features = false }
+```
+
+Run `cargo tree -e features -i serde_json` with the same target and features
+you build for production. Cargo combines requests from all active dependencies.
+Another dependency can still enable `float_roundtrip`. The current `jcs`
+dependency, `serde_json_canonicalizer`, also enables it.
+
+For applications that hash or cache re-encoded values, replay historical
+inputs and compare `f64::to_bits()`, serialized bytes, and digests before
+rolling out the upgrade. Version stored results by parsing policy if needed.
+To add validation ahead of an existing parser, call
+[`JsonDecoder::preflight_utf8`](doc/user_guide.md#preflight-original-json-bytes)
+and then deserialize the same input bytes. For feature-independent float
+rounding or original number spellings, see the
+[number contract](doc/number_contract.md#floating-point-rounding-and-cargo-features).
 
 ## Quick start: decode an already aggregated, size-limited HTTP body
 
@@ -143,7 +167,7 @@ and pass an already constructed `serde_json::Value` to `JcsEncoder`:
 
 ```toml
 [dependencies]
-qubit-json = { version = "^0.14", features = ["jcs"] }
+qubit-json = { version = "^0.15", features = ["jcs"] }
 ```
 
 ```rust,ignore

@@ -1,6 +1,6 @@
 # Qubit JSON 用户手册
 
-本手册面向使用 `qubit-json` 0.14、Rust 1.100.1 的服务、配置读取器和数据管道。它说明如何在
+本手册面向使用 `qubit-json` 0.15、Rust 1.100.1 的服务、配置读取器和数据管道。它说明如何在
 调用方预算约束下准入 JSON，同时保留 Serde 数据模型；它不替代 `serde_json`，也不负责应用
 数据模式。
 
@@ -15,6 +15,7 @@
 首次接入可从 [HTTP 场景](#实战场景http-边界上的有界-json)开始，走通解码与编码，再查阅
 [类型与所有权速查](#核心类型与所有权)选择后续接口。需要持有值树或排版时，阅读
 [受保护值专题](#受保护值验证解码与排版)；需要访问器时，阅读[值树处理](#读取与修改已有值树)。
+已有反序列化入口时，可以先[预检原始字节](#预检原始-json-字节)。
 失败处理可按[错误与诊断](#错误与诊断)、[排障](#排障)查阅。
 
 ## 概念模型
@@ -44,7 +45,7 @@
 
 ```toml
 [dependencies]
-qubit-json = "^0.14"
+qubit-json = "^0.15"
 qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
@@ -57,7 +58,7 @@ serde_json = "1.0"
 本手册及两份 README 的 Rust 示例由根 crate 的[文档示例模块](../src/documentation_examples.rs)
 统一收录。普通示例可在仓库根目录运行 `cargo test --locked --doc`。
 JCS 示例使用 `rust,ignore` 围栏，因为它们依赖可选 feature；由依赖声明
-`qubit-json = { version = "^0.14", features = ["jcs"] }` 启用。显式运行这些示例：
+`qubit-json = { version = "^0.15", features = ["jcs"] }` 启用。显式运行这些示例：
 `cargo test --locked --doc --features jcs -- --include-ignored`。外部消费者 fixture
 也会验证同一批示例，且无需消费者自行声明同名 feature：
 `cargo test --locked --manifest-path tests/fixtures/documentation_examples/Cargo.toml --doc -- --include-ignored`。
@@ -207,7 +208,7 @@ Ok::<(), Box<dyn std::error::Error>>(())
 
 ```toml
 [dependencies]
-qubit-json = { version = "^0.14", features = ["jcs"] }
+qubit-json = { version = "^0.15", features = ["jcs"] }
 serde_json = "1.0"
 ```
 
@@ -382,6 +383,45 @@ Unicode 不做 NFC/NFD 归一化，因而不同码点序列仍是不同键。合
 预算错误返回。`decode_value_str`、`decode_value_utf8` 和 `decode_value_input` 直接返回
 `SafeJsonValue`，是深树推荐入口。只有兼容性的 `decode_str`、`decode_utf8` 和 `decode_input` 方法返回裸
 `Value`；若使用这些旧入口，保留深结果前应立即交给 `SafeJsonValue::new`。
+
+## 预检原始 JSON 字节
+
+应用已有反序列化入口时，可以先用严格预检处理重复键和资源准入，再将同一份原始字节交给现有入口。
+
+```rust
+use qubit_budget::json::JsonDecodeLimits;
+use qubit_json::decode::JsonDecoder;
+use qubit_json::decode::JsonNullPolicy;
+use qubit_json::decode::JsonPreflightOptions;
+use serde::Deserialize;
+
+fn decode_existing<'de, T: Deserialize<'de>>(
+    input: &'de [u8],
+    reject_null: bool,
+) -> Result<T, Box<dyn std::error::Error>> {
+    let limits = JsonDecodeLimits::builder().max_input_bytes(4096).build();
+    let mut decoder: JsonDecoder<'_> = JsonDecoder::with_limits(limits);
+    let null_policy = if reject_null { JsonNullPolicy::Reject } else { JsonNullPolicy::Allow };
+    let options = JsonPreflightOptions::default()
+        .with_max_containers(8)
+        .with_null_policy(null_policy);
+    decoder.preflight_utf8(input, options)?;
+    Ok(serde_json::from_slice(input)?)
+}
+```
+
+预检校验一个完整文档。同一对象内的键经 JSON 反转义后如有重复，会被拒绝。每个数组或对象
+算一层容器。容器上限为 1 时，`0`、`[]` 和 `[0]` 可以通过，`[[]]` 会被拒绝。
+原始字节限额包含空白。业务对象数量应独立于 JSON 节点预算校验。
+
+资源超限可匹配 `JsonPreflightError::ContainerLimit` 或包装的 `JsonDecodeErrorKind::Budget`。
+重复键、禁止的 null 和非法 JSON 也有各自的错误信息。预检允许 64 位整数，以及当前
+serde_json 能读成有限 binary64 的数字。最终反序列化仍会对同一份原始字节应用目标类型的规则。
+
+预检扫描输入时保留嵌套状态和当前尚未闭合对象的键，数字解析可能使用临时缓冲区。
+随后现有反序列化器再读取一遍输入。
+如需在同一次预检中读取数字的原始拼写和字节偏移，使用 `preflight_utf8_with_numbers`。
+回调在文档最终通过前执行，收集到的数据应在预检成功后再发布。
 
 ## 受保护值、验证解码与排版
 

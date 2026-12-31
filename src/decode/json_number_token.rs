@@ -11,7 +11,7 @@ use super::JsonNumberTokenError;
 
 /// A syntactically validated number token borrowed from the input document.
 ///
-/// The token is only valid during the synchronous validated-decoding callback
+/// The token is only valid during the synchronous decode or preflight callback
 /// that supplied it; its source spelling cannot outlive that callback. Offsets
 /// are byte offsets from the beginning of the source document. The exact
 /// safe-integer range is the closed interval

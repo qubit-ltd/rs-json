@@ -23,6 +23,8 @@ use super::JsonDecodeNumberModel;
 use super::JsonNumberPolicy;
 use super::JsonNumberToken;
 use super::JsonPathSegment;
+use super::JsonPreflightError;
+use super::JsonPreflightOptions;
 use super::JsonRootKind;
 use super::JsonValidatedDecodeError;
 use super::JsonValidatedDecodeOptions;
@@ -920,6 +922,87 @@ where
             self.diagnostic_policy,
             Some(JsonRootKind::Array),
         )
+    }
+
+    /// Preflights one complete UTF-8 JSON document without constructing a value
+    /// tree.
+    ///
+    /// Object keys must be unique after unescaping within each object. This
+    /// accepts signed and unsigned 64-bit integers and number tokens that
+    /// the active serde_json parser can read as finite binary64. Preflight
+    /// leaves the source bytes available for the caller's own deserializer
+    /// and its target rules.
+    ///
+    /// The decoder charges all raw bytes, including whitespace, before UTF-8
+    /// or syntax checks. A successful scan commits staged value usage.
+    /// Accepted raw input charges remain consumed after a later rejection.
+    /// The scan retains key sets for open objects and state for open
+    /// containers.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - Original bytes of one complete JSON document.
+    /// * `options` - Null policy and optional cap on simultaneously open
+    ///   containers.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` when the entire document satisfies preflight.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured error for a budget, invalid input, duplicate
+    /// decoded key, rejected null, or open-container cap violation.
+    pub fn preflight_utf8(
+        &mut self,
+        input: &[u8],
+        options: JsonPreflightOptions,
+    ) -> Result<(), JsonPreflightError<R, Q>> {
+        self.preflight_utf8_with_numbers(input, options, |_| {})
+    }
+
+    /// Preflights a complete document while visiting original number spellings.
+    ///
+    /// The visitor runs synchronously in document order after each number
+    /// passes lexical, numeric range, and value-budget checks. Tokens retain
+    /// their source spelling and byte offset across Cargo feature combinations.
+    /// A later error can still reject the document. Visitor effects are not
+    /// rolled back.
+    ///
+    /// # Type Parameters
+    ///
+    /// * `F` - Visitor called with a number token borrowed for the call.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - Original bytes of one complete JSON document.
+    /// * `options` - Null policy and optional cap on simultaneously open
+    ///   containers.
+    /// * `visit` - Visitor for each admitted number token.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` when the entire document satisfies preflight.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same admission and policy errors as
+    /// [`Self::preflight_utf8`].
+    ///
+    /// # Panics
+    ///
+    /// Panics from the visitor propagate to the caller.
+    pub fn preflight_utf8_with_numbers<F>(
+        &mut self,
+        input: &[u8],
+        options: JsonPreflightOptions,
+        visit: F,
+    ) -> Result<(), JsonPreflightError<R, Q>>
+    where
+        F: for<'call> FnMut(JsonNumberToken<'call>),
+    {
+        self.engine
+            .preflight_utf8(input, options, visit, self.diagnostic_policy)
     }
 
     /// Validates and accounts for one complete JSON string without

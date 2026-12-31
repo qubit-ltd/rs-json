@@ -13,6 +13,7 @@ use qubit_budget::ResourceQuantity;
 use qubit_budget::json::JsonContainerKind;
 use qubit_budget::json::JsonMeasurement;
 use qubit_budget::json::JsonValueTransaction;
+use serde_json::from_str;
 
 use super::super::json_lexical_admission_policy::JsonLexicalAdmissionPolicy;
 use super::super::json_lexical_delimiter_check_timing::JsonLexicalDelimiterCheckTiming;
@@ -1025,6 +1026,17 @@ where
         let binary64 = match self.number_model {
             JsonNumberModel::Integer64 => false,
             JsonNumberModel::Integer64WithFiniteFallback => false,
+            JsonNumberModel::SerdeJsonFinite => {
+                if from_str::<f64>(token).is_ok_and(f64::is_finite) {
+                    return Ok(());
+                }
+                let reason = if token.contains(['.', 'e', 'E']) {
+                    JsonLexicalErrorReason::FloatOutOfRange
+                } else {
+                    JsonLexicalErrorReason::IntegerOutOfRange
+                };
+                return Err(self.syntax_at(start, reason));
+            }
             JsonNumberModel::SyntaxOnly => return Ok(()),
             #[cfg(feature = "jcs")]
             JsonNumberModel::Binary64 => true,

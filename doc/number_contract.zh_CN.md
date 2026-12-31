@@ -27,6 +27,31 @@ RFC 8259 没有规定 number token 的最大长度，但允许实现限制数字
 或非负且可表示为 `u64` 时合法；`u128` 必须可表示为 `u64`。越界值直接失败，不截断，也不隐式转字符串。
 非有限浮点数同样拒绝。解码 fallback 不会改变此编码契约。
 
+## 浮点舍入与 Cargo 特性
+
+默认情况下，`qubit-json` 转发 `serde_json/float_roundtrip`。
+`default-features = false` 可取消这项请求。Cargo 会合并所有生效依赖对同一份 serde_json 的
+特性请求。可选的 `jcs` 当前会引入同样启用该特性的 `serde_json_canonicalizer`。
+用 `cargo tree -e features -i serde_json` 检查实际构建的来源。
+
+| 入口 | 十进制转 binary64 |
+| --- | --- |
+| 泛型 typed 解码，包括目标类型为 `serde_json::Value` | 取决于目标类型的 Serde 反序列化和生效的 serde_json 特性 |
+| `decode_value_last_wins_utf8` 及其带容器上限的变体 | 物化浮点数时使用 serde_json 的数字解析器 |
+| `NormalizingJsonDecoder` 的 typed 方法和 `decode_value` | 先规范化文本，再走泛型 typed 的 Serde 路径 |
+| `JsonDecoder::decode_value_{str,utf8,input}` 和使用 `Preserve` 的 `decode_unique_validated_*` | 浮点数使用 Rust 的 binary64 解析器，独立于 serde_json 的舍入特性 |
+| `JcsDecoder` | 所有数字均使用 Rust 的 binary64 解析器，遵守 JCS 的有限值语义 |
+| 严格预检 | 由当前 serde_json 的有限 binary64 规则判断数字准入，可以获取原始拼写和字节偏移 |
+
+如果规范化输入也要求稳定舍入，可以先准备规范化文档，再将其文本交给严格拥有型值入口。
+此时回调中的偏移以规范化文本为准。需要保留原始输入的标识时，可在严格预检中读取原始 token，
+或直接对原始字节计算摘要。
+
+固定到 serde_json 1.0.157 时，直接解析 `103.19061096818507` 在关闭
+`float_roundtrip` 时得到 `0x4059cc32f858a749`，开启后得到 `0x4059cc32f858a748`。
+严格拥有型值入口在两种构建中都得到 `0x4059cc32f858a748`。建议用应用自身的历史输入核对
+重编码结果和摘要是否变化。
+
 ## 选择文本解码数字模型
 
 普通解码默认使用 `JsonDecodeNumberModel::Integer64`。可选的
@@ -40,7 +65,8 @@ validated 解码的 `Preserve` 策略）将 `-0` 表示为浮点负零。`ExactS
 决定；整数范围说明不保证 `-0` 会得到整数表示。保留负零符号也不意味着保留原始 token
 的拼写。
 
-只有明确公开数字模型选择的解码入口才能启用 fallback。规范化解码和普通切片入口不会因此自动启用它。
+需要构造解码结果时，通过公开数字模型选择的入口启用 fallback。规范化解码和普通切片入口
+使用默认的 `Integer64`。
 
 | 入口 | 范围内整数 | 超范围整数 token | 小数/指数 token |
 | --- | --- | --- | --- |

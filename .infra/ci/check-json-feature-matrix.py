@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Test root and fuzz serde_json combinations using their locked version."""
+"""Test locked serde_json feature combinations and consumer compatibility."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -20,6 +21,12 @@ FEATURE_SETS = (
     "jcs,serde_json/arbitrary_precision",
     "jcs,serde_json/preserve_order",
     "jcs,serde_json/arbitrary_precision,serde_json/preserve_order",
+)
+FLOAT_ROUNDTRIP_CASES = (
+    ("serde_json alone", "", False),
+    ("qubit-json without default features", "compat", False),
+    ("qubit-json with default features", "default-qubit", True),
+    ("qubit-json without default features, external forwarding", "external-roundtrip", True),
 )
 FUZZ_FEATURE_SETS = (
     "",
@@ -164,8 +171,12 @@ def run_matrix(project_root: Path, target_dir: Path) -> None:
         flush=True,
     )
 
-    for features in FEATURE_SETS:
+    feature_sets = [(features, True) for features in FEATURE_SETS]
+    feature_sets.extend((("", False), ("jcs", False)))
+    for features, default_features in feature_sets:
         label = features or "(default)"
+        if not default_features:
+            label = f"--no-default-features {features}".rstrip()
         print(f"serde_json {version}; features: {label}", flush=True)
         command = [
             "cargo",
@@ -177,6 +188,8 @@ def run_matrix(project_root: Path, target_dir: Path) -> None:
             "--test",
             "tests",
         ]
+        if not default_features:
+            command.append("--no-default-features")
         if features:
             command.extend(("--features", features))
         run(command, env=environment)
@@ -199,10 +212,42 @@ def run_matrix(project_root: Path, target_dir: Path) -> None:
         run(command, env=environment)
 
 
+def run_float_roundtrip_fixture(project_root: Path, target_dir: Path) -> None:
+    manifest = project_root / "tests" / "fixtures" / "float_roundtrip" / "Cargo.toml"
+    environment = {**os.environ, "CARGO_TARGET_DIR": str(target_dir)}
+    common = ["--locked", "--manifest-path", str(manifest)]
+    for label, features, expected_roundtrip in FLOAT_ROUNDTRIP_CASES:
+        print(f"Float roundtrip fixture: {label}", flush=True)
+        selection = ["--features", features] if features else []
+        tree_command = [
+            "cargo", "tree", *common, *selection, "--color", "never", "-e", "features", "-i", "serde_json",
+        ]
+        print("$ " + " ".join(tree_command), flush=True)
+        tree = subprocess.run(
+            tree_command, check=True, stdout=subprocess.PIPE, text=True, env=environment,
+        ).stdout
+        print(tree, end="", flush=True)
+        if tree.splitlines()[:1] != ["serde_json v1.0.157"]:
+            raise RuntimeError("expected locked serde_json 1.0.157 in the compatibility fixture")
+        if ('serde_json feature "float_roundtrip"' in tree) != expected_roundtrip:
+            raise RuntimeError(f"unexpected float_roundtrip activation for {label}")
+        run(
+            ["cargo", "test", *common, *selection, "--test", "float_roundtrip_tests",
+             "--", "--nocapture"],
+            env=environment,
+        )
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--float-roundtrip-only", action="store_true")
+    args = parser.parse_args()
     project_root = Path(__file__).resolve().parents[2]
     with tempfile.TemporaryDirectory(prefix="qubit-json-feature-matrix-") as temporary:
-        run_matrix(project_root, cargo_target_dir(Path(temporary)))
+        target_dir = cargo_target_dir(Path(temporary))
+        run_float_roundtrip_fixture(project_root, target_dir)
+        if not args.float_roundtrip_only:
+            run_matrix(project_root, target_dir)
 
 
 if __name__ == "__main__":

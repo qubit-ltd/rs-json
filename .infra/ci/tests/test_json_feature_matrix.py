@@ -83,6 +83,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
         self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main", workflow)
         self.assertNotIn("feature-matrix-enabled: false", workflow)
         self.assertIn("verify-extra-script:", workflow)
+        self.assertIn("check-json-feature-matrix.py --float-roundtrip-only", workflow)
         self.assertIn(
             "miri test --locked --test tests --features serde_json/preserve_order "
             "value::traverse::json_tree_mutator_tests",
@@ -103,7 +104,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
         self.assertNotIn('"feature-matrix"', tasks)
 
         with tempfile.TemporaryDirectory() as temporary:
-            project = Path(temporary)
+            project = Path(temporary).resolve()
             infra = project / ".infra"
             (infra / "bin").mkdir(parents=True)
             (infra / "ci").mkdir()
@@ -216,7 +217,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                     expected = configured if value else temp_root / "target"
                     self.assertEqual(matrix.cargo_target_dir(temp_root), expected)
 
-    def test_main_runs_one_matrix_from_the_project_root(self) -> None:
+    def test_main_runs_both_matrices_from_the_project_root(self) -> None:
         calls: list[tuple[Path, Path]] = []
 
         def record(root: Path, target: Path) -> None:
@@ -226,13 +227,30 @@ class JsonFeatureMatrixTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"CARGO_TARGET_DIR": configured}),
             patch.object(sys, "argv", [str(SCRIPT)]),
-            patch.object(matrix, "run_matrix", side_effect=record),
+            patch.object(matrix, "run_float_roundtrip_fixture", side_effect=record) as fixture,
+            patch.object(matrix, "run_matrix", side_effect=record) as full,
+
         ):
             matrix.main()
 
-        self.assertEqual(calls, [(SCRIPT.parents[2], Path(configured))])
+        expected = (SCRIPT.parents[2], Path(configured))
+        self.assertEqual(calls, [expected, expected])
+        fixture.assert_called_once_with(*expected)
+        full.assert_called_once_with(*expected)
 
-    def test_locked_version_runs_all_twelve_root_and_fuzz_groups(self) -> None:
+    def test_float_roundtrip_only_runs_the_consumer_matrix(self) -> None:
+        with (
+            patch.object(sys, "argv", [str(SCRIPT), "--float-roundtrip-only"]),
+            patch.object(matrix, "run_float_roundtrip_fixture") as fixture,
+            patch.object(matrix, "run_matrix") as full,
+        ):
+            matrix.main()
+
+        fixture.assert_called_once()
+        full.assert_not_called()
+
+
+    def test_locked_version_runs_all_root_and_fuzz_groups(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "project"
             self.make_project(root)
@@ -256,7 +274,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                     return subprocess.CompletedProcess(
                         command, 0, self.metadata_for_manifest(command, "1.0.154"), ""
                     )
-                self.assertEqual(manifest, root / "Cargo.toml" if len(commands) < 8 else root / "fuzz" / "Cargo.toml")
+                self.assertEqual(manifest, root / "Cargo.toml" if len(commands) < 10 else root / "fuzz" / "Cargo.toml")
                 commands.append(command)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
@@ -264,11 +282,11 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 matrix.run_matrix(root, Path(temporary) / "target")
 
             self.assertEqual(len(metadata_commands), 2)
-            self.assertEqual(len(commands), 12)
+            self.assertEqual(len(commands), 14)
             self.assertTrue(all(command[1] == "test" for command in commands))
             self.assertTrue(all("--locked" in command for command in commands))
-            root_commands = commands[:8]
-            fuzz_commands = commands[8:]
+            root_commands = commands[:10]
+            fuzz_commands = commands[10:]
             self.assertTrue(
                 all(
                     Path(command[command.index("--manifest-path") + 1]) == root / "Cargo.toml"
@@ -290,7 +308,11 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 command[command.index("--features") + 1] if "--features" in command else ""
                 for command in fuzz_commands
             ]
-            self.assertEqual(root_features, list(matrix.FEATURE_SETS))
+            self.assertEqual(root_features, [*matrix.FEATURE_SETS, "", "jcs"])
+            self.assertEqual(
+                ["--no-default-features" in command for command in root_commands],
+                [False] * 8 + [True, True],
+            )
             self.assertEqual(fuzz_features, list(matrix.FUZZ_FEATURE_SETS))
             self.assertEqual(
                 [
@@ -304,7 +326,7 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                 [list(targets) for targets in matrix.FUZZ_TEST_TARGETS],
             )
             expected_root = []
-            for features in matrix.FEATURE_SETS:
+            for index, features in enumerate(root_features):
                 command = [
                     "cargo",
                     "test",
@@ -315,6 +337,8 @@ class JsonFeatureMatrixTests(unittest.TestCase):
                     "--test",
                     "tests",
                 ]
+                if index >= 8:
+                    command.append("--no-default-features")
                 if features:
                     command.extend(("--features", features))
                 expected_root.append(command)

@@ -20,6 +20,7 @@ mod json_decode_error_tests;
 mod json_decode_session_tests;
 mod json_decoder_budget_tests;
 mod json_decoder_tests;
+mod json_preflight_tests;
 mod json_root_kind_tests;
 mod json_syntax_error_reason_tests;
 mod json_syntax_error_tests;

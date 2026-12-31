@@ -30,6 +30,7 @@ use super::JsonNormalizer;
 use super::admit_json_document;
 use super::deserialize_json_document;
 use super::json_document_decoder::admit_json_document_with_number_model;
+use super::json_preflight_consumer::JsonPreflightConsumer;
 use super::validated_consumer_error::ValidatedConsumerError;
 use super::validated_value_consumer::ValidatedValueConsumer;
 use crate::decode::DiagnosticPolicy;
@@ -43,6 +44,8 @@ use crate::decode::JsonMaterializationErrorReason;
 use crate::decode::JsonNumberPolicy;
 use crate::decode::JsonNumberToken;
 use crate::decode::JsonPathSegment;
+use crate::decode::JsonPreflightError;
+use crate::decode::JsonPreflightOptions;
 use crate::decode::JsonRootKind;
 use crate::decode::JsonValidatedAdmissionPolicy;
 use crate::decode::JsonValidatedDecodeError;
@@ -1084,6 +1087,72 @@ where
             number_model: JsonNumberModel::Integer64,
         };
         self.validate(input, metadata, true, None)
+    }
+
+    /// Scans a strict document and commits its successful value accounting.
+    ///
+    /// # Type Parameters
+    ///
+    /// * `F` - Synchronous visitor for source number tokens.
+    ///
+    /// # Parameters
+    ///
+    /// * `input` - Complete original document bytes.
+    /// * `options` - Null policy and open-container cap.
+    /// * `visit` - Visitor for admitted number tokens.
+    /// * `diagnostic_policy` - Policy controlling retained syntax details.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` after the complete document is admitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns a budget, UTF-8, syntax, or preflight policy failure without
+    /// committing staged value usage.
+    pub(in crate::decode) fn preflight_utf8<F>(
+        &mut self,
+        input: &[u8],
+        options: JsonPreflightOptions,
+        visit: F,
+        diagnostic_policy: DiagnosticPolicy,
+    ) -> Result<(), JsonPreflightError<R, Q>>
+    where
+        F: for<'call> FnMut(JsonNumberToken<'call>),
+    {
+        let raw_input_bytes = input.len();
+        let depth_limit = self.session.value_budget().limits().max_depth();
+        let has_value_limits = self.session.value_budget().limits().has_limits();
+        let mut attempt = self.session.begin_value();
+        attempt.try_consume_input_bytes(raw_input_bytes).map_err(|source| {
+            JsonDecodeError::budget(source, JsonDecodeStage::Input, raw_input_bytes, None, diagnostic_policy)
+        })?;
+        from_utf8(input).map_err(|source| JsonDecodeError::invalid_utf8(source, raw_input_bytes, diagnostic_policy))?;
+        let mut consumer = JsonPreflightConsumer::new(options, visit);
+        JsonLexicalScanner::new(attempt.value_transaction_mut(), has_value_limits)
+            .with_delimiter_check_timing(JsonLexicalDelimiterCheckTiming::Immediate)
+            .with_depth_limit(depth_limit)
+            .with_number_model(JsonNumberModel::SerdeJsonFinite)
+            .scan_with_consumer(input, &mut consumer)
+            .map_err(|error| match error {
+                JsonLexicalScanError::Consumer(error) => error,
+                JsonLexicalScanError::Lexical(error) => {
+                    Self::map_validated_lexical_error(error, raw_input_bytes, diagnostic_policy).into()
+                }
+                JsonLexicalScanError::EncodedStringLimit { .. } => {
+                    unreachable!("preflight configures no encoded-string limit")
+                }
+            })?;
+        attempt.commit().map_err(|source| {
+            JsonDecodeError::budget(
+                source,
+                JsonDecodeStage::Admission,
+                raw_input_bytes,
+                None,
+                diagnostic_policy,
+            )
+        })?;
+        Ok(())
     }
 
     /// Validates one prepared document without charging its input again.

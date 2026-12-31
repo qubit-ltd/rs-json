@@ -18,6 +18,22 @@
       "features": ["jcs"]
     },
     {
+      "name": "serde-json-no-default-features",
+      "commands": ["test"],
+      "defaultFeatures": false,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": []
+    },
+    {
+      "name": "serde-json-jcs-no-default-features",
+      "commands": ["test"],
+      "defaultFeatures": false,
+      "lib": true,
+      "testTargets": ["tests"],
+      "features": ["jcs"]
+    },
+    {
       "name": "serde-json-arbitrary-precision",
       "commands": ["test"],
       "defaultFeatures": true,

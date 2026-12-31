@@ -34,6 +34,35 @@ and fits `u64`; `u128` must fit `u64`. Values outside the range fail instead
 of being truncated or implicitly converted to strings. Non-finite floats are
 rejected. A decode fallback does not change this encoding contract.
 
+## Floating-point rounding and Cargo features
+
+With default features, `qubit-json` forwards `serde_json/float_roundtrip`.
+`default-features = false` removes this request. Cargo combines all active
+requests for a shared serde_json dependency. The optional `jcs` feature
+currently brings in `serde_json_canonicalizer`, which also forwards the feature.
+Use `cargo tree -e features -i serde_json` to inspect your resolved build.
+
+| Entry point | Decimal-to-binary64 conversion |
+| --- | --- |
+| Generic typed decoding, including a `serde_json::Value` target | Delegated to the target's Serde deserialization and the active serde_json features |
+| `decode_value_last_wins_utf8` and its container-limited variant | Uses serde_json's number parser for float materialization |
+| `NormalizingJsonDecoder` typed methods and `decode_value` | After text normalization, uses the same Serde path as generic typed decoding |
+| `JsonDecoder::decode_value_{str,utf8,input}` and `decode_unique_validated_*` with `Preserve` | Uses Rust's binary64 parser for floating-point values, independent of the serde_json rounding feature |
+| `JcsDecoder` | Uses Rust's binary64 parser for every number, with JCS finite-value semantics |
+| Strict preflight | Checks finite binary64 admission with the active serde_json parser and can report original spellings and byte offsets |
+
+For normalized input requiring stable float rounding, prepare the document
+and pass its normalized text to a strict owned-value method. The offsets in
+callbacks on that text refer to the normalized document. For raw-input
+identity, observe original tokens during strict preflight, or hash the
+original bytes directly.
+
+With the locked serde_json 1.0.157, direct serde_json parsing of
+`103.19061096818507` yields `0x4059cc32f858a749` without `float_roundtrip` and
+`0x4059cc32f858a748` with it. The strict owned-value path yields
+`0x4059cc32f858a748` in either build. Use your own historical input to check for
+changes in the re-encoded output or its digest.
+
 ## Select a text-decoding number model
 
 Ordinary decoding defaults to `JsonDecodeNumberModel::Integer64`. The optional
@@ -52,9 +81,9 @@ Serde features; the integer range description does not promise an integer
 representation for `-0`. Preserving the sign does not promise preservation of
 the original token spelling.
 
-Fallback is available only through decode entry points that explicitly expose
-number-model selection. It is not automatically enabled by normalizing decode
-or by ordinary slice methods.
+For value-producing decode calls, select fallback through an entry point that
+exposes the number model. Normalizing decode and ordinary slice methods use
+the default `Integer64` model.
 
 | Entry point | In-range integers | Out-of-range integer token | Decimal/exponent token |
 | --- | --- | --- | --- |

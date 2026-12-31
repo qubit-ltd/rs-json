@@ -14,11 +14,11 @@
 
 ## 安装
 
-本 checkout 对应的 `0.14` 版本：
+本 checkout 对应的 `0.15` 版本：
 
 ```toml
 [dependencies]
-qubit-json = "^0.14"
+qubit-json = "^0.15"
 qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
@@ -27,7 +27,7 @@ serde_json = "1.0"
 
 ```toml
 [dependencies]
-qubit-json = { version = "^0.14", path = "../rs-json" }
+qubit-json = { version = "^0.15", path = "../rs-json" }
 qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
@@ -38,8 +38,27 @@ serde_json = "1.0"
 要生成符合 RFC 8785 的规范化字节，请显式开启 `jcs` feature：
 
 ```toml
-qubit-json = { version = "^0.14", features = ["jcs"] }
+qubit-json = { version = "^0.15", features = ["jcs"] }
 ```
+
+### 升级到 0.15 时关闭 `float_roundtrip` 转发
+
+默认依赖仍启用 `serde_json/float_roundtrip`。如果只需严格准入，并希望沿用应用现有的
+serde_json 特性选择，可在依赖声明中设置 `default-features = false`。
+
+```toml
+qubit-json = { version = "^0.15", default-features = false }
+```
+
+以与生产构建相同的目标平台和 feature 参数运行 `cargo tree -e features -i serde_json`。
+Cargo 会合并所有生效依赖请求的特性，其他依赖仍可开启 `float_roundtrip`。当前 `jcs` 特性引入的
+`serde_json_canonicalizer` 也会开启它。
+
+如果应用根据重编码的值生成摘要或缓存，上线前用历史输入对比 `f64::to_bits()`、重编码字节和摘要，
+必要时按解析策略区分缓存版本。要给现有解析器增加校验，先调用
+[`JsonDecoder::preflight_utf8`](doc/user_guide.zh_CN.md#预检原始-json-字节)，
+再传入同一份原始字节执行反序列化。需要独立于 Cargo 特性的浮点舍入或数字原始拼写时，参见
+[数字契约](doc/number_contract.zh_CN.md#浮点舍入与-cargo-特性)。
 
 ## 快速开始：解码已聚合且受大小限制的 HTTP body
 
@@ -120,7 +139,7 @@ owner 负责保护解码树的析构，但不能代替应用在 HTTP body 聚合
 
 ```toml
 [dependencies]
-qubit-json = { version = "^0.14", features = ["jcs"] }
+qubit-json = { version = "^0.15", features = ["jcs"] }
 ```
 
 ```rust,ignore

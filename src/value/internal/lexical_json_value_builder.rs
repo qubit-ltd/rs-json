@@ -217,7 +217,7 @@ impl LexicalJsonValueBuilder {
                         )
                         .ok()
                     }),
-                    JsonNumberModel::SyntaxOnly => None,
+                    JsonNumberModel::SyntaxOnly | JsonNumberModel::SerdeJsonFinite => None,
                     #[cfg(feature = "jcs")]
                     JsonNumberModel::Binary64 => std::str::from_utf8(token)
                         .ok()

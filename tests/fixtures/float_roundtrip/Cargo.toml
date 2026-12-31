@@ -1,0 +1,16 @@
+[package]
+name = "qubit-json-float-roundtrip-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+compat = ["dep:qubit-json"]
+default-qubit = ["compat", "qubit-json/default"]
+external-roundtrip = ["compat", "serde_json/float_roundtrip"]
+
+[dependencies]
+qubit-json = { version = "^0.15", path = "../../../", default-features = false, optional = true }
+serde_json = "=1.0.157"
+
+[workspace]

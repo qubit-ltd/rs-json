@@ -58,6 +58,19 @@ fn test_unique_key_values_preserve_numbers_across_feature_unification() {
 }
 
 #[test]
+fn test_owned_value_uses_stable_binary64_rounding() {
+    for (text, bits) in [
+        ("103.19061096818507", 0x4059_cc32_f858_a748_u64),
+        ("-0", (-0.0_f64).to_bits()),
+        ("5e-324", 1),
+        ("1e2", 100.0_f64.to_bits()),
+    ] {
+        let value = JsonDecoder::unlimited().decode_value_str(text).unwrap();
+        assert_eq!(value.as_value().as_f64().unwrap().to_bits(), bits, "{text}");
+    }
+}
+
+#[test]
 fn test_last_wins_number_representations_match_the_active_serde_json_backend() {
     let negative_zero_bits = (-0.0_f64).to_bits();
     let backend_negative_zero: Value = serde_json::from_str("-0").expect("the backend accepts -0");

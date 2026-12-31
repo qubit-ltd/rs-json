@@ -1,6 +1,6 @@
 # Qubit JSON user guide
 
-This guide targets Rust 1.100.1 applications using `qubit-json` 0.14. It is for
+This guide targets Rust 1.100.1 applications using `qubit-json` 0.15. It is for
 services, configuration readers, and data pipelines that must admit JSON under
 caller-owned resource limits while keeping Serde's data model. It does not
 replace `serde_json` or impose application schemas.
@@ -19,7 +19,8 @@ for the basic decode/encode path. Then use the [type and ownership reference](#c
 to choose an API, [protected values](#protected-values-validated-decoding-and-formatting)
 for owned trees and token formatting, or [tree processing](#read-and-mutate-existing-trees)
 for visitors. The [errors](#errors-and-diagnostics) and [troubleshooting](#troubleshooting)
-sections cover failure handling.
+sections cover failure handling. If you already have a deserializer, use
+[preflight](#preflight-original-json-bytes) to check the original bytes first.
 
 ## Conceptual model
 
@@ -60,7 +61,7 @@ while developing against unpublished changes:
 
 ```toml
 [dependencies]
-qubit-json = "^0.14"
+qubit-json = "^0.15"
 qubit-budget = { version = "^0.11", features = ["json"] }
 serde_json = "1.0"
 ```
@@ -75,7 +76,7 @@ crate's [documentation example module](../src/documentation_examples.rs). Run
 the default examples from the repository root with `cargo test --locked --doc`.
 JCS examples use `rust,ignore` fences because they require an optional dependency
 feature; the dependency declaration enables it with
-`qubit-json = { version = "^0.14", features = ["jcs"] }`. Run those examples
+`qubit-json = { version = "^0.15", features = ["jcs"] }`. Run those examples
 explicitly with `cargo test --locked --doc --features jcs -- --include-ignored`.
 The external-consumer fixture verifies the same examples without declaring a
 consumer-local feature:
@@ -260,7 +261,7 @@ Enable the optional `jcs` feature and give `JcsEncoder` a constructed
 
 ```toml
 [dependencies]
-qubit-json = { version = "^0.14", features = ["jcs"] }
+qubit-json = { version = "^0.15", features = ["jcs"] }
 serde_json = "1.0"
 ```
 
@@ -484,6 +485,53 @@ directly and are the recommended entry points for deep trees. Only the
 compatibility methods `decode_str`, `decode_utf8`, and `decode_input` return a
 bare `Value`; if using one of them, wrap a deep result immediately with
 `SafeJsonValue::new` before retaining or dropping it.
+
+## Preflight original JSON bytes
+
+Use strict preflight when an application already has a deserializer and needs
+duplicate-key checks or admission limits before passing it the original input.
+
+```rust
+use qubit_budget::json::JsonDecodeLimits;
+use qubit_json::decode::JsonDecoder;
+use qubit_json::decode::JsonNullPolicy;
+use qubit_json::decode::JsonPreflightOptions;
+use serde::Deserialize;
+
+fn decode_existing<'de, T: Deserialize<'de>>(
+    input: &'de [u8],
+    reject_null: bool,
+) -> Result<T, Box<dyn std::error::Error>> {
+    let limits = JsonDecodeLimits::builder().max_input_bytes(4096).build();
+    let mut decoder: JsonDecoder<'_> = JsonDecoder::with_limits(limits);
+    let null_policy = if reject_null { JsonNullPolicy::Reject } else { JsonNullPolicy::Allow };
+    let options = JsonPreflightOptions::default()
+        .with_max_containers(8)
+        .with_null_policy(null_policy);
+    decoder.preflight_utf8(input, options)?;
+    Ok(serde_json::from_slice(input)?)
+}
+```
+
+Preflight checks exactly one complete document. It rejects repeated keys in the
+same object after unescaping. Each array or object contributes one level to the
+container limit. A limit of one accepts `0`, `[]`, and `[0]`, and rejects
+`[[]]`. Input bytes include whitespace. Business object counts should be
+enforced separately from the JSON node budget.
+
+Use `JsonPreflightError::ContainerLimit` or the wrapped
+`JsonDecodeErrorKind::Budget` for resource failures. Duplicate keys, forbidden
+nulls, and invalid JSON have distinct error information. Preflight admits
+64-bit integers and numbers that the active serde_json parser can read as
+finite binary64. The existing deserializer applies its target type's rules
+to the same source bytes.
+
+Preflight scans the input without constructing a tree. It keeps nesting state
+and keys in currently open objects, and the parser may use temporary storage
+for a numeric token. The existing deserializer then reads the input again.
+Use `preflight_utf8_with_numbers` to inspect original spellings and byte
+offsets during the same scan. Callbacks run before the document's final result,
+so publish any collected data after successful preflight.
 
 ## Protected values, validated decoding, and formatting
 
